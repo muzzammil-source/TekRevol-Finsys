@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { format } from 'date-fns';
 import { useQueryClient } from '@tanstack/react-query';
-import { fetchExchangeRate, fetchJournalEntry, getListContactsQueryKey, useCreateContact, useCreateJournalEntry, useDeleteJournalEntry, useListAccounts, useListContacts, useListEntities, useListJournalEntries, useReverseJournalEntry, type Contact, type ContactType } from '@workspace/api-client-react';
+import { fetchExchangeRate, fetchJournalEntry, getListContactsQueryKey, useCreateContact, useCreateJournalEntry, useDeleteJournalEntry, useListAccounts, useListContacts, useListEntities, useListJournalEntries, useUpdateJournalEntry, type Contact, type ContactType } from '@workspace/api-client-react';
 import { PageContent, PageHeader, SurfaceCard } from '@/components/layout';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
@@ -23,7 +23,7 @@ import { ContactSelect } from '@/components/contact-select';
 import { QuickAccountDialog } from '@/components/quick-account-dialog';
 import { ResizableColGroup, ResizableHeaderCells, defaultWidths, useResizableColumns, type ResizableColumnDef } from '@/components/resizable-columns';
 import { invalidateLedgerDerivedQueries } from '@/lib/ledger-queries';
-import { MoreHorizontal, Pencil, PlusCircle, Trash2, Undo2 } from 'lucide-react';
+import { MoreHorizontal, Pencil, PlusCircle, Trash2 } from 'lucide-react';
 
 // Manual Journal Entry (2026-09-17). The one screen where a line hits the
 // ledger without a bank transaction behind it — corrections, accruals,
@@ -107,82 +107,35 @@ const native = (cents: number, currency: string) => {
   }
 };
 
-// Row actions for ONE manual journal entry (2026-10-21), grouped into a
+// Row actions for ONE manual journal entry (2026-11-18), grouped into a
 // single menu. Lives only on this screen: a JV is entered here, so it is
 // corrected here. Bank-feed postings are undone on the banking screen and
 // bills/invoices are voided from their own, because each of those has a
 // record alongside the entry that has to move with it — the server refuses
 // them too, this is not just a UI choice.
 //
-// What the menu offers depends on whether the entry is in the books:
-//   Draft  → Edit (load it back into the form) · Delete (it was never posted)
-//   Posted → Edit (reverse it, then re-enter the corrected version) · Reverse
-//
-// "Edit" on a Posted entry cannot mean editing it: a posted entry is the
-// book of record and its lines are immutable. It means the two-step a
-// bookkeeper would do by hand — post the mirror, then post the corrected
-// entry — so the books show what was entered, that it was cancelled, and
-// what replaced it.
+// Edit and Delete act on the entry IN PLACE, posted or not: a JV is
+// treated as its author's working data, not filed history. That is a
+// deliberate trade-off — there is no audit log, so a corrected figure
+// leaves no trace of what it used to be.
 function JournalEntryActions({
   entry,
-  isReversal,
-  reversedByEntryNumber,
-  onEditDraft,
-  onEditPosted,
+  onEdit,
   onDone,
 }: {
   entry: any;
-  isReversal: boolean;
-  reversedByEntryNumber?: string;
-  onEditDraft: (entry: any) => void;
-  onEditPosted: (entry: any) => void;
+  onEdit: (entry: any) => void;
   onDone: () => void;
 }) {
-  const [confirming, setConfirming] = useState<null | 'reverse' | 'delete' | 'edit-posted'>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const { toast } = useToast();
   const { can } = useAuth();
-  const reverse = useReverseJournalEntry();
   const remove = useDeleteJournalEntry();
 
-  const isDraft = entry.status !== 'Posted';
-  const busy = reverse.isPending || remove.isPending;
-  // Posting is what a reversal does, so the same capability gates all of
-  // this. Without it the column is simply empty rather than offering a 403.
+  const isPosted = entry.status === 'Posted';
+  // Posting is what an edit re-does, so the same capability gates both.
+  // Without it the column is simply empty rather than offering a 403.
   if (!can('post')) return null;
-  // Already-corrected entries have nothing left to do: reversing a reversal
-  // only re-posts the original, and reversing twice is refused server-side.
-  if (!isDraft && (isReversal || reversedByEntryNumber)) {
-    return (
-      <span
-        className="text-[11px] text-muted-foreground"
-        title={reversedByEntryNumber ? `Reversed by ${reversedByEntryNumber}` : 'This entry is a reversal'}
-        data-jv-no-actions={entry.entryNumber}
-      >
-        —
-      </span>
-    );
-  }
-
-  const failed = (title: string) => (err: any) =>
-    toast({ title, description: err.message, variant: 'destructive' });
-
-  const runReverse = (then?: (res: any) => void) =>
-    reverse.mutate(
-      { id: entry.id },
-      {
-        onSuccess: (res) => {
-          setConfirming(null);
-          onDone();
-          if (then) then(res);
-          else
-            toast({
-              title: `Reversed ${entry.entryNumber}`,
-              description: `Posted ${res.reversalEntryNumber} as its mirror. Both entries stay in the books.`,
-            });
-        },
-        onError: failed(`Could not reverse ${entry.entryNumber}`),
-      },
-    );
 
   return (
     <>
@@ -192,88 +145,46 @@ function JournalEntryActions({
             variant="ghost"
             size="sm"
             className="h-7 w-7 p-0 text-muted-foreground"
-            disabled={busy}
+            disabled={remove.isPending}
             aria-label={`Actions for ${entry.entryNumber}`}
             data-jv-actions={entry.entryNumber}
           >
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
-          {isDraft ? (
-            <>
-              <DropdownMenuItem onSelect={() => onEditDraft(entry)} data-jv-menu="edit-draft">
-                <Pencil className="mr-2 h-3.5 w-3.5" /> Edit draft
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={(ev) => { ev.preventDefault(); setConfirming('delete'); }}
-                className="text-rose-700 focus:text-rose-700"
-                data-jv-menu="delete"
-              >
-                <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete draft
-              </DropdownMenuItem>
-            </>
-          ) : (
-            <>
-              <DropdownMenuItem
-                onSelect={(ev) => { ev.preventDefault(); setConfirming('edit-posted'); }}
-                data-jv-menu="edit-posted"
-              >
-                <Pencil className="mr-2 h-3.5 w-3.5" /> Edit (reverse &amp; re-enter)
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={(ev) => { ev.preventDefault(); setConfirming('reverse'); }}
-                data-jv-menu="reverse"
-              >
-                <Undo2 className="mr-2 h-3.5 w-3.5" /> Reverse
-              </DropdownMenuItem>
-            </>
-          )}
+        <DropdownMenuContent align="end" className="w-44">
+          <DropdownMenuItem onSelect={() => onEdit(entry)} data-jv-menu="edit">
+            <Pencil className="mr-2 h-3.5 w-3.5" /> Edit
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={(ev) => { ev.preventDefault(); setConfirmingDelete(true); }}
+            className="text-rose-700 focus:text-rose-700"
+            data-jv-menu="delete"
+          >
+            <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <AlertDialog open={confirming !== null} onOpenChange={(o) => { if (!o) setConfirming(null); }}>
+      <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {confirming === 'delete' && `Delete draft ${entry.entryNumber}?`}
-              {confirming === 'reverse' && `Reverse ${entry.entryNumber}?`}
-              {confirming === 'edit-posted' && `Edit ${entry.entryNumber} by reversing it?`}
-            </AlertDialogTitle>
+            <AlertDialogTitle>Delete {entry.entryNumber}?</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm">
-                {confirming === 'delete' && (
-                  <p>This draft was never posted, so nothing in the books changes. It is removed along with its lines.</p>
-                )}
-                {confirming === 'reverse' && (
+                {isPosted ? (
                   <>
                     <p>
-                      This posts a <strong>mirror entry</strong> dated today, with every debit and credit
-                      swapped. The original stays in the books and both entries remain visible — that is how a
-                      posted entry is corrected, so the audit trail is never broken.
+                      This entry is <strong>posted</strong>. Deleting it removes its lines from the
+                      ledger, so every balance, report and statement it feeds changes immediately.
                     </p>
                     <p className="text-muted-foreground">
-                      Net effect on every balance, report and statement is zero. Nothing is deleted.
+                      There is no undo and nothing records that it existed.
                     </p>
                   </>
-                )}
-                {confirming === 'edit-posted' && (
-                  <>
-                    <p>
-                      A posted entry can't be edited in place — it is the book of record. This does the two
-                      steps a correction actually takes:
-                    </p>
-                    <ol className="ml-4 list-decimal space-y-1 text-muted-foreground">
-                      <li>posts a mirror entry now, cancelling {entry.entryNumber};</li>
-                      <li>loads its lines into the form above so you can adjust them and post the corrected entry.</li>
-                    </ol>
-                    <p className="text-muted-foreground">
-                      The reversal posts immediately. Nothing replaces it until you post the form, so the books
-                      are left net-zero for this entry in the meantime.
-                    </p>
-                  </>
+                ) : (
+                  <p>This draft was never posted, so no balance changes. It is removed along with its lines.</p>
                 )}
                 <p className="rounded border bg-muted/40 px-2 py-1 font-mono text-[11px]">
                   {entry.transactionDate} · {entry.description || 'journal entry'}
@@ -282,47 +193,33 @@ function JournalEntryActions({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy}
+              disabled={remove.isPending}
               onClick={(ev) => {
                 // Held open until the server answers, so a refusal is read
                 // in place instead of the dialog vanishing on a failure.
                 ev.preventDefault();
-                if (confirming === 'delete') {
-                  remove.mutate(
-                    { id: entry.id },
-                    {
-                      onSuccess: () => {
-                        setConfirming(null);
-                        onDone();
-                        toast({ title: `Deleted ${entry.entryNumber}`, description: 'The draft and its lines are gone. Nothing was posted, so no balance moved.' });
-                      },
-                      onError: failed(`Could not delete ${entry.entryNumber}`),
+                remove.mutate(
+                  { id: entry.id },
+                  {
+                    onSuccess: (res) => {
+                      setConfirmingDelete(false);
+                      onDone();
+                      toast({
+                        title: `Deleted ${entry.entryNumber}`,
+                        description: res.wasPosted
+                          ? 'Its lines are out of the ledger; balances have been refreshed.'
+                          : 'The draft and its lines are gone. Nothing was posted, so no balance moved.',
+                      });
                     },
-                  );
-                } else if (confirming === 'reverse') {
-                  runReverse();
-                } else {
-                  // Reverse first: if it is refused, nothing has been loaded
-                  // into the form and the books are untouched.
-                  runReverse((res) => {
-                    onEditPosted(entry);
-                    toast({
-                      title: `Reversed ${entry.entryNumber} — now edit and post`,
-                      description: `${res.reversalEntryNumber} cancels it. Its lines are in the form above; adjust them and post the corrected entry.`,
-                    });
-                  });
-                }
+                    onError: (err: any) =>
+                      toast({ title: `Could not delete ${entry.entryNumber}`, description: err.message, variant: 'destructive' }),
+                  },
+                );
               }}
             >
-              {busy
-                ? 'Working…'
-                : confirming === 'delete'
-                  ? 'Delete draft'
-                  : confirming === 'reverse'
-                    ? 'Post reversal'
-                    : 'Reverse and edit'}
+              {remove.isPending ? 'Deleting…' : isPosted ? 'Delete entry' : 'Delete draft'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -338,8 +235,7 @@ export default function JournalEntryPage() {
   const canPost = can('post');
   const canWriteCoa = can('coa.write');
   const createEntry = useCreateJournalEntry();
-  // Retires the draft a form edit replaces (see the post handler).
-  const deleteEntry = useDeleteJournalEntry();
+  const updateEntry = useUpdateJournalEntry();
 
   const { data: entitiesData } = useListEntities();
   const entities = useMemo(() => (entitiesData || []) as any[], [entitiesData]);
@@ -373,22 +269,13 @@ export default function JournalEntryPage() {
     [recentData],
   );
   const recent = useMemo(() => manualEntries.slice(0, 15), [manualEntries]);
-  // originalId -> the reversal that already cancels it. Built from the
-  // [REVERSAL-OF-n] tag in the reference (there is no column for it), so a
-  // reversed entry can say so and stop offering to reverse it again.
-  const reversalByOriginalId = useMemo(() => {
-    const map = new Map<number, any>();
-    for (const e of manualEntries) {
-      const m = String(e.reference || '').match(/\[REVERSAL-OF-(\d+)\]/);
-      if (m && e.status === 'Posted') map.set(Number(m[1]), e);
-    }
-    return map;
-  }, [manualEntries]);
 
   // The draft this form is editing, if any. Set only by "Edit draft": the
   // posted-entry correction loads the same lines but posts a NEW entry, so
   // it deliberately leaves this null.
-  const [editingDraft, setEditingDraft] = useState<{ id: number; entryNumber: string } | null>(null);
+  // The entry this form is editing, if any. A JV is edited in place, so
+  // saving sends PUT to that entry rather than creating a new one.
+  const [editingEntry, setEditingEntry] = useState<{ id: number; entryNumber: string; status: string } | null>(null);
   const formRef = React.useRef<HTMLDivElement | null>(null);
 
   // The entry's entity. Lines may still differ (a cross-entity sheet posts
@@ -535,26 +422,23 @@ export default function JournalEntryPage() {
   const entityImbalance = perEntity.filter((e) => !e.balanced);
 
   const incomplete = lines.some((l) => !l.accountId || !l.entityId || (toCents(l.debit) === 0 && toCents(l.credit) === 0));
-  const canSubmit = canPost && balanced && entityImbalance.length === 0 && !incomplete && !createEntry.isPending;
+  const busy = createEntry.isPending || updateEntry.isPending;
+  const canSubmit = canPost && balanced && entityImbalance.length === 0 && !incomplete && !busy;
 
   /**
-   * Pulls one entry's lines back into the form.
+   * Pulls one entry back into the form for editing, exactly as it stands —
+   * date, reference, description and every line. Saving then replaces that
+   * entry in place (PUT), posted or not.
    *
-   * `asDraftEdit` decides what posting the form then means: editing a draft
-   * replaces it (the draft is deleted once the new entry posts), while a
-   * posted entry has already been reversed by the time this runs, so the
-   * form is simply a fresh entry that happens to start from its lines.
-   *
-   * Contact tags ARE carried across now that each line has a From / To
-   * field: they are visible on screen, so a correction keeps the party's
+   * Contact tags come across with the lines, so an edit keeps the party's
    * sub-ledger balance moving with it instead of silently stranding it.
    */
-  const loadIntoForm = async (entry: any, { asDraftEdit }: { asDraftEdit: boolean }) => {
+  const loadIntoForm = async (entry: any) => {
     try {
       const full = await fetchJournalEntry(entry.id);
-      setTransactionDate(asDraftEdit ? full.transactionDate : format(new Date(), 'yyyy-MM-dd'));
-      setReference(String(full.reference || '').replace(/\[REVERSAL-OF-\d+\]\s*/, '').trim());
-      setDescription(asDraftEdit ? full.description : `Correction of ${full.entryNumber} — ${full.description || 'journal entry'}`);
+      setTransactionDate(full.transactionDate);
+      setReference(String(full.reference || '').trim());
+      setDescription(full.description || '');
       setLines(
         full.lines.map((l) =>
           newLine({
@@ -576,19 +460,22 @@ export default function JournalEntryPage() {
         ),
       );
       setHeaderEntityId(String(full.entityId));
-      setEditingDraft(asDraftEdit ? { id: full.id, entryNumber: full.entryNumber } : null);
+      setEditingEntry({ id: full.id, entryNumber: full.entryNumber, status: full.status });
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      if (asDraftEdit) {
-        toast({ title: `Editing draft ${full.entryNumber}`, description: 'Posting replaces the draft. Use Cancel to leave it untouched.' });
-      }
+      toast({
+        title: `Editing ${full.entryNumber}`,
+        description: full.status === 'Posted'
+          ? 'Saving replaces this posted entry and its ledger lines. Use Cancel to leave it as it is.'
+          : 'Saving replaces this draft. Use Cancel to leave it as it is.',
+      });
     } catch (err: any) {
       toast({ title: 'Could not load that entry', description: err.message, variant: 'destructive' });
     }
   };
 
-  /** Leaves an in-progress draft edit without touching the draft. */
-  const cancelDraftEdit = () => {
-    setEditingDraft(null);
+  /** Leaves an in-progress edit without touching the entry. */
+  const cancelEdit = () => {
+    setEditingEntry(null);
     setLines([newLine({ entityId: defaultEntityId }), newLine({ entityId: defaultEntityId })]);
     setReference('');
     setDescription('');
@@ -597,77 +484,81 @@ export default function JournalEntryPage() {
 
   const post = () => {
     if (!canSubmit) return;
-    createEntry.mutate(
-      {
-        transactionDate,
-        reference: reference.trim(),
-        description: description.trim(),
-        lines: lines.map((l) => ({
-          accountId: Number(l.accountId),
-          entityId: Number(l.entityId),
-          // Native amounts, with the currency and the exact rate shown on
-          // screen — so what posts is what the sheet converted.
-          debit: toCents(l.debit) / 100,
-          credit: toCents(l.credit) / 100,
-          currency: l.currency,
-          ...(l.currency === 'USD' ? {} : { exchangeRate: rateOf(l) }),
-          // The sub-ledger tag, so the party's balance — derived from
-          // tagged Posted lines — moves with this entry.
-          ...(l.contactId ? { contactId: Number(l.contactId) } : {}),
-          description: l.description.trim(),
-        })),
-      },
-      {
-        onSuccess: (res) => {
-          toast({
-            title: `Posted ${res.entryNumbers.join(', ')}`,
-            description: res.entryNumbers.length > 1 ? 'One balanced entry per entity.' : undefined,
-          });
-          // The draft this form was editing is replaced by what just
-          // posted, so it is removed now. Deliberately AFTER the post
-          // succeeds: if the post is refused, the draft is still there to
-          // come back to. A delete that fails leaves a stray draft, which
-          // is visible on this screen and in nobody's books — the opposite
-          // order could lose the entry entirely.
-          if (editingDraft) {
-            const draft = editingDraft;
-            setEditingDraft(null);
-            deleteEntry.mutate(
-              { id: draft.id },
-              {
-                onError: (err: any) =>
-                  toast({
-                    title: `Posted, but draft ${draft.entryNumber} is still listed`,
-                    description: `${err.message} It was never posted, so no balance is affected — delete it from the table when you can.`,
-                    variant: 'destructive',
-                  }),
-              },
-            );
-          }
-          // Ledger-derived views (COA balances, GL, reports) refresh now.
-          invalidateLedgerDerivedQueries(queryClient);
-          setLines([newLine({ entityId: defaultEntityId }), newLine({ entityId: defaultEntityId })]);
-          setReference('');
-          setDescription('');
+    const sheet = {
+      transactionDate,
+      reference: reference.trim(),
+      description: description.trim(),
+      lines: lines.map((l) => ({
+        accountId: Number(l.accountId),
+        entityId: Number(l.entityId),
+        // Native amounts, with the currency and the exact rate shown on
+        // screen — so what posts is what the sheet converted.
+        debit: toCents(l.debit) / 100,
+        credit: toCents(l.credit) / 100,
+        currency: l.currency,
+        ...(l.currency === 'USD' ? {} : { exchangeRate: rateOf(l) }),
+        // The sub-ledger tag, so the party's balance — derived from
+        // tagged Posted lines — moves with this entry.
+        ...(l.contactId ? { contactId: Number(l.contactId) } : {}),
+        description: l.description.trim(),
+      })),
+    };
+
+    const resetForm = () => {
+      // Ledger-derived views (COA balances, GL, reports) refresh now.
+      invalidateLedgerDerivedQueries(queryClient);
+      setLines([newLine({ entityId: defaultEntityId }), newLine({ entityId: defaultEntityId })]);
+      setReference('');
+      setDescription('');
+    };
+
+    if (editingEntry) {
+      // An edit REPLACES the entry: one request, one transaction, so the
+      // books are never briefly missing it the way a delete-then-repost
+      // would leave them.
+      const target = editingEntry;
+      updateEntry.mutate(
+        { id: target.id, ...sheet },
+        {
+          onSuccess: () => {
+            setEditingEntry(null);
+            resetForm();
+            toast({
+              title: `Updated ${target.entryNumber}`,
+              description: target.status === 'Posted' ? 'Its ledger lines were replaced; balances have been refreshed.' : undefined,
+            });
+          },
+          onError: (err: any) => toast({ title: `Could not update ${target.entryNumber}`, description: err.message, variant: 'destructive' }),
         },
-        onError: (err: any) => toast({ title: 'Could not post the entry', description: err.message, variant: 'destructive' }),
+      );
+      return;
+    }
+
+    createEntry.mutate(sheet, {
+      onSuccess: (res) => {
+        toast({
+          title: `Posted ${res.entryNumbers.join(', ')}`,
+          description: res.entryNumbers.length > 1 ? 'One balanced entry per entity.' : undefined,
+        });
+        resetForm();
       },
-    );
+      onError: (err: any) => toast({ title: 'Could not post the entry', description: err.message, variant: 'destructive' }),
+    });
   };
 
   return (
     <>
       <PageHeader
-        title={editingDraft ? `Editing draft ${editingDraft.entryNumber}` : 'New Journal Entry'}
-        description={editingDraft ? 'Posting replaces the draft with what you enter here' : 'Post a balanced entry straight to the General Ledger'}
+        title={editingEntry ? `Editing ${editingEntry.entryNumber}` : 'New Journal Entry'}
+        description={editingEntry ? 'Saving replaces this entry with what you enter here' : 'Post a balanced entry straight to the General Ledger'}
       >
-        {editingDraft && (
-          <Button variant="outline" onClick={cancelDraftEdit} disabled={createEntry.isPending} data-cancel-draft-edit>
+        {editingEntry && (
+          <Button variant="outline" onClick={cancelEdit} disabled={busy} data-cancel-edit>
             Cancel edit
           </Button>
         )}
         <Button onClick={post} disabled={!canSubmit} data-post-journal-entry>
-          {createEntry.isPending ? 'Posting…' : editingDraft ? 'Post & replace draft' : 'Post Journal Entry'}
+          {busy ? 'Saving…' : editingEntry ? 'Save changes' : 'Post Journal Entry'}
         </Button>
       </PageHeader>
 
@@ -927,8 +818,6 @@ export default function JournalEntryPage() {
                 </TableHeader>
                 <TableBody>
                   {recent.map((e) => {
-                    const isReversal = /\[REVERSAL-OF-\d+\]/.test(String(e.reference || ''));
-                    const reversedBy = reversalByOriginalId.get(e.id);
                     return (
                       <TableRow key={e.id} data-recent-entry={e.entryNumber}>
                         <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">{e.transactionDate}</TableCell>
@@ -946,23 +835,16 @@ export default function JournalEntryPage() {
                               keep both halves — so the status column says
                               which half this is rather than implying the
                               original went away. */}
-                          {e.status !== 'Posted' ? (
-                            <Badge variant="outline" className="text-[10px]">{e.status}</Badge>
-                          ) : isReversal ? (
-                            <Badge variant="outline" className="border-transparent bg-amber-50 text-[10px] text-amber-800">Reversal</Badge>
-                          ) : reversedBy ? (
-                            <Badge variant="outline" className="border-transparent bg-slate-100 text-[10px] text-slate-700" title={`Reversed by ${reversedBy.entryNumber}`}>Reversed</Badge>
-                          ) : (
+                          {e.status === 'Posted' ? (
                             <Badge variant="outline" className="border-transparent bg-emerald-50 text-[10px] text-emerald-800">Posted</Badge>
+                          ) : (
+                            <Badge variant="outline" className="text-[10px]">{e.status}</Badge>
                           )}
                         </TableCell>
                         <TableCell className="text-right">
                           <JournalEntryActions
                             entry={e}
-                            isReversal={isReversal}
-                            reversedByEntryNumber={reversedBy?.entryNumber}
-                            onEditDraft={(entry) => loadIntoForm(entry, { asDraftEdit: true })}
-                            onEditPosted={(entry) => loadIntoForm(entry, { asDraftEdit: false })}
+                            onEdit={(entry) => loadIntoForm(entry)}
                             onDone={() => invalidateLedgerDerivedQueries(queryClient)}
                           />
                         </TableCell>

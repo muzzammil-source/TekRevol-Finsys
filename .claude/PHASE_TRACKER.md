@@ -4940,3 +4940,64 @@ sequence, so later clicks fall through. It is a harness artifact, not a
 page defect (real pointer input restores it). Drive inputs by focusing the
 element and typing, and open/select popover items with `.click()`, rather
 than fighting coordinates.
+
+---
+
+## 2026-11-18 — Manual JVs: Reverse replaced by direct Edit and Delete
+
+Supersedes the reversal work of 2026-10-21. The JV row menu is now just
+**Edit** and **Delete**; the Reverse option, the Reversal/Reversed status
+badges and all mirror-entry logic are gone.
+
+**Backend**
+- `PUT /api/journal-entries/:id` — replaces a manual JV's lines and header
+  in place. Same body as the create endpoint, so the form posts back what
+  it loaded. The entry keeps its id and `entryNumber`.
+- `DELETE /api/journal-entries/:id` — now removes a **posted** manual JV
+  too, not only a draft, with its lines and allocation rows.
+- Both are `ManualJournal`-only, enforced server-side. Every other source is
+  refused `409` naming the screen that owns it (BankFeed → banking Undo,
+  AR/AP → void the document, Import/Opening → not corrected one at a time).
+- An edit must stay within one entity: an entry is one entity's book, and a
+  multi-entity sheet is one entry per entity. Refused `400` otherwise.
+- `POST /api/journal-entries/:id/reverse` and the mirror helpers were
+  removed; the RBAC rule went with them and `PUT` took its place.
+
+**The immutability triggers were NOT dropped or weakened** — the request
+allowed that, but it wasn't necessary and dropping them would have removed
+the protection from BankFeed/AR/AP as well. Instead both paths use the
+sequencing the bank-feed undo already used: flip the entry to `Draft`
+inside the transaction, rewrite the lines, set it back to `Posted`, where
+`trg_journal_balance_on_post_usd` re-checks that debits equal credits. An
+edit therefore cannot leave the books unbalanced.
+
+**The validation is now shared.** `prepareManualJournalSheet()` holds the
+line/balance/entity/FX/contact rules that `POST` used to carry inline, and
+both `POST` and `PUT` call it — a second copy of those rules in the edit
+path is exactly how a guard goes missing.
+
+**The trade-off, stated plainly:** an edited or deleted JV leaves no record
+of what it was. There is no audit log (§6), so a figure someone was shown
+yesterday can change today with nothing to point at. Reversal kept that
+trail; this does not. That is the product decision, not an oversight — but
+an audit log is now a materially more valuable piece of work than it was.
+
+**Verified** on an isolated copy of the dev ledger — 24 checks, all passing:
+- editing 500 → 430 and swapping the debit account leaves the **old account
+  back at baseline**, the new one carrying 430, cash at baseline−430, the
+  trial balance equal, the entry still `Posted` under the same number, with
+  exactly two lines and **no mirror entry**;
+- an unbalanced edit is refused and the entry is untouched (still Posted,
+  still two lines, trial balance unmoved) — proof the Draft flip never
+  escapes its transaction;
+- a two-entity sheet is refused by the multi-entity guard itself (retested
+  with Shared accounts, since the per-line account/entity check fires first
+  otherwise);
+- BankFeed entries refused `409` on both verbs with no feed row detached;
+- deleting the posted JV returns every account and the trial balance to
+  the exact baseline, no orphan lines, allocations or stranded drafts;
+- unknown id `404`s.
+
+`pnpm run typecheck` clean, 25/25 tests pass, `pnpm run build` clean.
+
+**Deploy is still blocked** — see the note below; this commit inherits it.

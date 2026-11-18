@@ -324,9 +324,15 @@ db.exec(`
     SELECT RAISE(ABORT, 'Journal entry does not balance: converted USD debits must equal USD credits to post');
   END;
 
-  -- Once Posted, an entry is a legal book record: its lines are immutable.
-  -- Correct a mistake by voiding the entry and posting a new one, never by
-  -- editing a posted line.
+  -- Once Posted, an entry's lines are immutable: nothing may UPDATE,
+  -- DELETE or INSERT against them while the entry says Posted.
+  --
+  -- A correction therefore has to move the entry out of Posted first, and
+  -- the only paths that do are the bank-feed undo and the manual-JV
+  -- edit/delete (2026-11-18) — both flip the entry to Draft inside their
+  -- own transaction, rewrite the lines, and post it again, where the
+  -- balance trigger below re-checks them. Bills and invoices still correct
+  -- by voiding, which posts a mirror and leaves both halves standing.
   CREATE TRIGGER IF NOT EXISTS trg_journal_lines_immutable_when_posted_upd
   BEFORE UPDATE ON journal_lines
   WHEN (SELECT status FROM journal_entries WHERE id = OLD.journalEntryId) = 'Posted'
@@ -2050,13 +2056,24 @@ app.delete("/api/split-rules/:id", (req, res) => {
 // Balancing is judged on the CONVERTED USD amounts.
 // One Posted entry per entity, all sharing the same reference, so the GL,
 // COA and entity views pick it up on their next read (nothing is stored).
-app.post("/api/journal-entries", (req, res) => {
-  const transactionDate = String(req.body?.transactionDate ?? "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(transactionDate)) return res.status(400).json({ error: "A transaction date (YYYY-MM-DD) is required" });
-  const reference = String(req.body?.reference ?? "").trim();
-  const description = String(req.body?.description ?? "").trim();
-  const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
-  if (lines.length < 2) return res.status(400).json({ error: "A journal entry needs at least two lines" });
+/**
+ * Validates one manual-journal sheet and converts it to ledger-ready lines.
+ *
+ * Shared by POST (create) and PUT (edit) so the two can never drift — an
+ * edit path with its own copy of these rules is exactly how a guard goes
+ * missing. Throws PostingError; writes nothing.
+ *
+ * Returns the sheet's header fields plus `prepared` lines carrying native
+ * amounts in cents, the line's own currency/rate, and the converted USD
+ * figures balancing is judged on.
+ */
+function prepareManualJournalSheet(req: express.Request, body: any) {
+  const transactionDate = String(body?.transactionDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(transactionDate)) throw new PostingError(400, "A transaction date (YYYY-MM-DD) is required");
+  const reference = String(body?.reference ?? "").trim();
+  const description = String(body?.description ?? "").trim();
+  const lines = Array.isArray(body?.lines) ? body.lines : [];
+  if (lines.length < 2) throw new PostingError(400, "A journal entry needs at least two lines");
 
   const cents = (n: any) => Math.round((Number(n) || 0) * 100);
   const period = statutoryPeriodOf(transactionDate);
@@ -2070,16 +2087,16 @@ app.post("/api/journal-entries", (req, res) => {
     const lineNo = i + 1;
     const debit = cents(l?.debit);
     const credit = cents(l?.credit);
-    if (debit < 0 || credit < 0) return res.status(400).json({ error: `Line ${lineNo}: amounts can't be negative` });
-    if (debit === 0 && credit === 0) return res.status(400).json({ error: `Line ${lineNo}: enter a debit or a credit` });
-    if (debit > 0 && credit > 0) return res.status(400).json({ error: `Line ${lineNo}: a line is either a debit or a credit, not both` });
+    if (debit < 0 || credit < 0) throw new PostingError(400, `Line ${lineNo}: amounts can't be negative`);
+    if (debit === 0 && credit === 0) throw new PostingError(400, `Line ${lineNo}: enter a debit or a credit`);
+    if (debit > 0 && credit > 0) throw new PostingError(400, `Line ${lineNo}: a line is either a debit or a credit, not both`);
     const entityId = Number(l?.entityId);
-    if (!Number.isInteger(entityId)) return res.status(400).json({ error: `Line ${lineNo}: pick an entity` });
+    if (!Number.isInteger(entityId)) throw new PostingError(400, `Line ${lineNo}: pick an entity`);
     const account = db.prepare("SELECT * FROM accounts WHERE id = ?").get(Number(l?.accountId)) as any;
-    if (!account) return res.status(400).json({ error: `Line ${lineNo}: pick an account` });
-    if (account.isActive === 0) return res.status(400).json({ error: `Line ${lineNo}: account "${account.name}" is inactive` });
+    if (!account) throw new PostingError(400, `Line ${lineNo}: pick an account`);
+    if (account.isActive === 0) throw new PostingError(400, `Line ${lineNo}: account "${account.name}" is inactive`);
     if (account.entityId != null && Number(account.entityId) !== entityId) {
-      return res.status(400).json({ error: `Line ${lineNo}: account "${account.code} ${account.name}" belongs to another entity — pick that entity's own or a Shared account` });
+      throw new PostingError(400, `Line ${lineNo}: account "${account.code} ${account.name}" belongs to another entity — pick that entity's own or a Shared account`);
     }
     // Currency + rate: what the client sent, else the month's configured
     // rate. A hand-typed rate is honoured (and recorded as an override).
@@ -2087,23 +2104,18 @@ app.post("/api/journal-entries", (req, res) => {
     const resolved = resolveExchangeRate(currency, period);
     const suppliedRate = l?.exchangeRate === undefined || l?.exchangeRate === null || l?.exchangeRate === "" ? null : Number(l.exchangeRate);
     if (suppliedRate !== null && (!Number.isFinite(suppliedRate) || suppliedRate <= 0)) {
-      return res.status(400).json({ error: `Line ${lineNo}: exchange rate must be greater than 0` });
+      throw new PostingError(400, `Line ${lineNo}: exchange rate must be greater than 0`);
     }
     if (currency === "USD" && suppliedRate !== null && Math.abs(suppliedRate - 1) > 1e-9) {
-      return res.status(400).json({ error: `Line ${lineNo}: USD lines are always rate 1` });
+      throw new PostingError(400, `Line ${lineNo}: USD lines are always rate 1`);
     }
     const exchangeRate = currency === "USD" ? 1 : (suppliedRate ?? resolved.rate);
     if (currency !== "USD" && suppliedRate === null && !resolved.found) {
-      return res.status(400).json({ error: `Line ${lineNo}: no ${currency} rate is configured for ${period} — enter one, or add it under Settings → Currency` });
+      throw new PostingError(400, `Line ${lineNo}: no ${currency} rate is configured for ${period} — enter one, or add it under Settings → Currency`);
     }
     // Optional Payee / Contact, so a manual entry feeds the customer /
     // vendor sub-ledger exactly like a bank posting does.
-    let contact: { id: number; contactType: "Customer" | "Vendor"; name: string } | null = null;
-    try {
-      contact = resolveContactForEntity(l?.contactId, entityId, `Line ${lineNo} From/To`);
-    } catch (err: any) {
-      return res.status(hasHttpStatus(err) ? err.status : 400).json({ error: err.message });
-    }
+    const contact = resolveContactForEntity(l?.contactId, entityId, `Line ${lineNo} From/To`);
     prepared.push({
       accountId: account.id, entityId, debit, credit, description: String(l?.description ?? "").trim(), account,
       contactId: contact?.id ?? null,
@@ -2119,27 +2131,31 @@ app.post("/api/journal-entries", (req, res) => {
   const totalDebit = prepared.reduce((s, l) => s + l.debitUSD, 0);
   const totalCredit = prepared.reduce((s, l) => s + l.creditUSD, 0);
   if (totalDebit !== totalCredit) {
-    return res.status(400).json({ error: `Converted USD debits (${(totalDebit / 100).toFixed(2)}) and credits (${(totalCredit / 100).toFixed(2)}) must be equal` });
+    throw new PostingError(400, `Converted USD debits (${(totalDebit / 100).toFixed(2)}) and credits (${(totalCredit / 100).toFixed(2)}) must be equal`);
   }
 
   const entityIds = [...new Set(prepared.map((l) => l.entityId))];
-  try {
-    for (const entityId of entityIds) {
-      assertEntityAccess(req, entityId, "an entity on this entry");
-      if (!db.prepare("SELECT id FROM entities WHERE id = ?").get(entityId)) throw new PostingError(400, `Entity ${entityId} does not exist`);
-      assertPeriodNotLocked(entityId, transactionDate);
-      const own = prepared.filter((l) => l.entityId === entityId);
-      const d = own.reduce((s, l) => s + l.debitUSD, 0);
-      const c = own.reduce((s, l) => s + l.creditUSD, 0);
-      if (d !== c) {
-        const name = (db.prepare("SELECT name FROM entities WHERE id = ?").get(entityId) as any)?.name ?? entityId;
-        throw new PostingError(
-          400,
-          `${name}'s lines don't balance in USD (debits ${(d / 100).toFixed(2)} vs credits ${(c / 100).toFixed(2)}). Each entity's own books must balance — use a Due From / To Affiliates line to move value between entities.`,
-        );
-      }
+  for (const entityId of entityIds) {
+    assertEntityAccess(req, entityId, "an entity on this entry");
+    if (!db.prepare("SELECT id FROM entities WHERE id = ?").get(entityId)) throw new PostingError(400, `Entity ${entityId} does not exist`);
+    assertPeriodNotLocked(entityId, transactionDate);
+    const own = prepared.filter((l) => l.entityId === entityId);
+    const d = own.reduce((s, l) => s + l.debitUSD, 0);
+    const c = own.reduce((s, l) => s + l.creditUSD, 0);
+    if (d !== c) {
+      const name = (db.prepare("SELECT name FROM entities WHERE id = ?").get(entityId) as any)?.name ?? entityId;
+      throw new PostingError(
+        400,
+        `${name}'s lines don't balance in USD (debits ${(d / 100).toFixed(2)} vs credits ${(c / 100).toFixed(2)}). Each entity's own books must balance — use a Due From / To Affiliates line to move value between entities.`,
+      );
     }
+  }
+  return { transactionDate, reference, description, period, prepared, entityIds };
+}
 
+app.post("/api/journal-entries", (req, res) => {
+  try {
+    const { transactionDate, reference, description, period, prepared, entityIds } = prepareManualJournalSheet(req, req.body || {});
     const created = db.transaction(() => {
       const entries: any[] = [];
       const batchRef = reference || `Manual JE ${transactionDate}`;
@@ -2210,7 +2226,7 @@ app.get("/api/journal-entries/:id", (req, res) => {
   res.json(entry);
 });
 
-// Reversing and deleting MANUAL journal entries (2026-10-21).
+// Editing and deleting MANUAL journal entries (2026-11-18).
 //
 // Scope: `source = 'ManualJournal'` only — the entries the Journal Entry
 // (JV) screen creates. Every other source is corrected where it was
@@ -2221,39 +2237,33 @@ app.get("/api/journal-entries/:id", (req, res) => {
 //                 own status;
 //   - Import / Opening → neither is hand-entered, so neither is corrected
 //                 one entry at a time.
-// Allowing those here would leave the other half of each pair untouched, so
-// they are refused with the screen to use instead.
+// Those are refused here with the screen to use instead.
 //
-// Posted vs Draft decides the verb:
-//   - A **Draft** JV is not in the books, so DELETE removes it outright.
-//   - A **Posted** JV is a legal book record (CLAUDE.md §0, and the
-//     trg_journal_lines_immutable_when_posted_* triggers that enforce it),
-//     so it is corrected by POSTING A MIRROR and keeping both sides —
-//     exactly as voidBill/voidInvoice do. Deleting posted history would
-//     silently change figures in statements already filed or shown to
-//     someone, leaving no trace anything was there.
+// A manual JV is edited and deleted IN PLACE, including once posted — the
+// product decision (2026-11-18) is that a JV is working data its author
+// owns, not filed history, so a correction replaces it rather than leaving
+// a mirror pair behind. This replaced the earlier reverse-and-re-enter
+// flow, and the mirror-entry logic went with it.
+//
+// Worth stating plainly, because it is a real trade-off: once an edit or
+// delete lands there is no record that the previous version existed. The
+// system has no audit log (CLAUDE.md §6), so a figure someone was shown
+// yesterday can change today with nothing to point at. Reversal kept that
+// trail; this does not.
+//
+// The immutability triggers are NOT dropped or weakened — they still
+// protect every source, manual entries included, from a stray UPDATE or
+// DELETE against a Posted row. Instead both paths use the sequencing the
+// bank-feed undo already uses: flip the entry back to Draft inside the
+// transaction, change its lines, then post it again, where the balance
+// trigger re-checks that debits equal credits. Nothing can leave this file
+// posted and unbalanced.
 //
 // Nothing here touches a stored balance, because no balance is stored
 // (CLAUDE.md rule 3) — every account balance, trial balance and statement
-// figure is summed from Posted journal_lines at read time, so posting the
-// reversal *is* the balance update.
+// figure is summed from Posted journal_lines at read time, so rewriting
+// the lines *is* the balance update.
 const MANUAL_JOURNAL_SOURCE = "ManualJournal";
-const REVERSAL_TAG = (originalId: number) => `[REVERSAL-OF-${originalId}]`;
-
-/** The entry this one reverses, if it is itself a reversal. */
-function reversalTargetOf(entry: any): number | null {
-  const m = String(entry?.reference || "").match(/\[REVERSAL-OF-(\d+)\]/);
-  return m ? Number(m[1]) : null;
-}
-
-/** An existing Posted reversal of this entry, if one has already been made. */
-function existingReversalOf(entryId: number): any | null {
-  return (
-    (db
-      .prepare("SELECT id, entryNumber FROM journal_entries WHERE reference LIKE ? AND status = 'Posted'")
-      .get(`%${REVERSAL_TAG(entryId)}%`) as any) || null
-  );
-}
 
 /** Where a non-manual entry has to be corrected instead, in plain words. */
 function correctElsewhereMessage(entry: any): string {
@@ -2268,151 +2278,109 @@ function correctElsewhereMessage(entry: any): string {
   return `Entry ${entry.entryNumber} is not a manual journal entry (source: ${entry.source}). ${hint}`;
 }
 
-/**
- * Posts a mirror-image reversal of a Posted manual JV and returns both ids.
- *
- * The reversal copies every original line with debit and credit swapped,
- * keeping the line's own currency, stamped exchangeRate, brand AND
- * contactId — the contact matters, because a sub-ledger balance is derived
- * from tagged Posted lines (see the contacts table comment above). Drop the
- * contact on the reversal and the vendor keeps looking owed forever.
- *
- * Performs no transaction of its own; the caller sets the boundary.
- */
-function reverseJournalEntryRow(
-  req: express.Request,
-  id: number,
-  opts: { reversalDate?: string; memo?: string } = {},
-): { originalEntryId: number; reversalEntryId: number; reversalEntryNumber: string } {
+/** The manual JV this id names, or a PostingError saying why it is off limits. */
+function loadEditableManualEntry(req: express.Request, id: number): any {
   const entry = db.prepare("SELECT * FROM journal_entries WHERE id = ?").get(id) as any;
   if (!entry) throw new PostingError(404, `Journal entry ${id} not found`);
   assertEntityAccess(req, entry.entityId, "this entry's entity");
-
   if (entry.source !== MANUAL_JOURNAL_SOURCE) throw new PostingError(409, correctElsewhereMessage(entry));
-  if (entry.status !== "Posted") {
-    throw new PostingError(
-      400,
-      `Entry ${entry.entryNumber} is a ${String(entry.status).toLowerCase()}, not posted — delete it instead of reversing it.`,
-    );
-  }
-  if (reversalTargetOf(entry) !== null) {
-    throw new PostingError(
-      409,
-      `Entry ${entry.entryNumber} is itself a reversal. Reversing a reversal just re-posts the original — enter it again instead.`,
-    );
-  }
-  const already = existingReversalOf(id);
-  if (already) {
-    throw new PostingError(409, `Entry ${entry.entryNumber} has already been reversed by ${already.entryNumber}.`);
-  }
-
-  const reversalDate = String(opts.reversalDate || todayIso()).trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(reversalDate)) throw new PostingError(400, "reversalDate must be YYYY-MM-DD");
-  // Both ends: the period the original sits in and the period the reversal
-  // lands in must be open, or the reversal would change a closed period.
-  assertPeriodNotLocked(entry.entityId, entry.transactionDate);
-  assertPeriodNotLocked(entry.entityId, reversalDate);
-
-  const lines = db.prepare("SELECT * FROM journal_lines WHERE journalEntryId = ? ORDER BY id").all(id) as any[];
-  if (lines.length === 0) throw new PostingError(409, `Entry ${entry.entryNumber} has no lines to reverse.`);
-
-  const reversalEntryId = createDraftJournalEntry({
-    entityId: entry.entityId,
-    brandId: entry.brandId,
-    transactionDate: reversalDate,
-    postingDate: reversalDate,
-    description: opts.memo
-      ? String(opts.memo).trim()
-      : `Reversal of ${entry.entryNumber} — ${entry.description || "journal entry"}`,
-    reference: `${REVERSAL_TAG(id)} ${entry.reference || ""}`.trim(),
-    source: MANUAL_JOURNAL_SOURCE,
-  });
-  // Carried over so the reversal is reported in the same buckets as the
-  // original: the accounting period follows the reversal's own date, but
-  // the inter-entity charge and contact stamp describe the same fact.
-  db.prepare(
-    "UPDATE journal_entries SET accountingPeriod = ?, chargedToEntityId = ?, contactId = ?, contactType = ? WHERE id = ?",
-  ).run(
-    statutoryPeriodOf(reversalDate),
-    entry.chargedToEntityId ?? null,
-    entry.contactId ?? null,
-    entry.contactType ?? null,
-    reversalEntryId,
-  );
-
-  const insertReversedLine = db.prepare(
-    `INSERT INTO journal_lines (journalEntryId, accountId, debit, credit, currency, exchangeRate, amountUSD, brandId, memo, contactId)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const l of lines) {
-    const debit = l.credit || 0;
-    const credit = l.debit || 0;
-    const rate = l.exchangeRate || 1;
-    insertReversedLine.run(
-      reversalEntryId,
-      l.accountId,
-      debit,
-      credit,
-      l.currency || "USD",
-      rate,
-      (debit || credit) * rate,
-      l.brandId ?? null,
-      `Reversal: ${l.memo || entry.description || ""}`.trim(),
-      l.contactId ?? null,
-    );
-  }
-  // The balance trigger re-checks this on the way to Posted; a swapped copy
-  // of a balanced entry balances by construction, so a failure here means
-  // the ORIGINAL was unbalanced and should surface loudly rather than pass.
-  postJournalEntry(reversalEntryId);
-
-  const created = db.prepare("SELECT entryNumber FROM journal_entries WHERE id = ?").get(reversalEntryId) as any;
-  return {
-    originalEntryId: id,
-    reversalEntryId,
-    reversalEntryNumber: created?.entryNumber || String(reversalEntryId),
-  };
+  return entry;
 }
 
-// Reverse a posted manual JV: POST /api/journal-entries/:id/reverse
-app.post("/api/journal-entries/:id/reverse", (req, res) => {
+/** Removes an entry's lines and their monthly allocations. Caller owns the transaction and the Draft flip. */
+function clearJournalLines(entryId: number) {
+  db.prepare(
+    "DELETE FROM journal_line_allocations WHERE journalLineId IN (SELECT id FROM journal_lines WHERE journalEntryId = ?)",
+  ).run(entryId);
+  db.prepare("DELETE FROM journal_lines WHERE journalEntryId = ?").run(entryId);
+}
+
+// Edit a manual JV in place: PUT /api/journal-entries/:id
+//
+// The body is the same sheet POST takes, so the form posts what it edits.
+// One entry is one entity's book, so every line must name that entity — a
+// sheet spanning several entities is one entry per entity and cannot be
+// squeezed back into this one.
+app.put("/api/journal-entries/:id", (req, res) => {
+  const id = Number(req.params.id);
   try {
-    const run = db.transaction(() => reverseJournalEntryRow(req, Number(req.params.id), req.body || {}));
-    res.json({ reversed: true, ...run() });
+    const entry = loadEditableManualEntry(req, id);
+    const { transactionDate, reference, description, period, prepared, entityIds } = prepareManualJournalSheet(req, req.body || {});
+
+    if (entityIds.length > 1) {
+      throw new PostingError(
+        400,
+        `An entry belongs to one entity's books. These lines span ${entityIds.length} entities — delete this entry and post a new sheet, which creates one balanced entry per entity.`,
+      );
+    }
+    const entityId = entityIds[0];
+    // The period the entry is LEAVING must be open too, or an edit could
+    // lift figures out of a closed month by moving the date forward.
+    assertPeriodNotLocked(entry.entityId, entry.transactionDate);
+
+    const run = db.transaction(() => {
+      // Draft first: journal_lines are immutable while their entry is
+      // Posted (Phase 1.1 triggers), so the status flip has to precede any
+      // line change — the same sequencing the bank-feed undo uses.
+      db.prepare("UPDATE journal_entries SET status = 'Draft' WHERE id = ?").run(id);
+      clearJournalLines(id);
+
+      const brandId = resolveEntityBrandId(entityId);
+      const currencies = [...new Set(prepared.map((l) => l.currency))];
+      const entryRate = currencies.length === 1 ? prepared[0].exchangeRate : 1;
+      const entryRateSource = currencies.length === 1 ? prepared[0].rateSource : "per-line";
+      const batchRef = reference || `Manual JE ${transactionDate}`;
+      db.prepare(
+        `UPDATE journal_entries
+            SET entityId = ?, brandId = ?, transactionDate = ?, postingDate = ?, description = ?, reference = ?,
+                accountingPeriod = ?, appliedExchangeRate = ?, exchangeRateSource = ?
+          WHERE id = ?`,
+      ).run(
+        entityId, brandId, transactionDate, todayIso(), description || batchRef, batchRef,
+        period, entryRate, entryRateSource, id,
+      );
+
+      const insertLine = db.prepare(
+        `INSERT INTO journal_lines (journalEntryId, accountId, debit, credit, currency, exchangeRate, amountUSD, brandId, memo, contactId)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const l of prepared) {
+        insertLine.run(
+          id, l.accountId, l.debit / 100, l.credit / 100, l.currency, l.exchangeRate,
+          (l.debitUSD || l.creditUSD) / 100, brandId, l.description, l.contactId,
+        );
+      }
+      // Back to Posted — the balance trigger re-checks the new lines here,
+      // so an edit can no more leave the books unbalanced than a fresh post.
+      db.prepare("UPDATE journal_entries SET status = 'Posted' WHERE id = ?").run(id);
+      return db.prepare("SELECT * FROM journal_entries WHERE id = ?").get(id);
+    });
+
+    res.json({ ok: true, updated: true, journalEntry: run() });
   } catch (err: any) {
-    res.status(hasHttpStatus(err) ? err.status : 500).json({ error: err.message || "Could not reverse the journal entry" });
+    res.status(hasHttpStatus(err) ? err.status : 400).json({ error: err.message || "Could not update the journal entry" });
   }
 });
 
-// Delete a DRAFT manual JV: DELETE /api/journal-entries/:id
+// Delete a manual JV: DELETE /api/journal-entries/:id
 //
-// Draft only. A posted JV is refused and pointed at /reverse; a non-manual
-// entry is refused and pointed at the screen that owns it.
+// Draft or Posted — see the note above on what that costs. Non-manual
+// sources are refused and pointed at the screen that owns them.
 app.delete("/api/journal-entries/:id", (req, res) => {
   const id = Number(req.params.id);
   try {
-    const entry = db.prepare("SELECT * FROM journal_entries WHERE id = ?").get(id) as any;
-    if (!entry) return res.status(404).json({ error: `Journal entry ${id} not found` });
-    assertEntityAccess(req, entry.entityId, "this entry's entity");
-
-    if (entry.source !== MANUAL_JOURNAL_SOURCE) return res.status(409).json({ error: correctElsewhereMessage(entry) });
-    if (entry.status === "Posted") {
-      return res.status(409).json({
-        error: `Entry ${entry.entryNumber} is posted, so it can't be deleted — posted entries are the book of record. Reverse it instead and both sides stay visible.`,
-        reverseWith: `/api/journal-entries/${id}/reverse`,
-      });
-    }
-
+    const entry = loadEditableManualEntry(req, id);
     assertPeriodNotLocked(entry.entityId, entry.transactionDate);
+
     const run = db.transaction(() => {
-      db.prepare(
-        "DELETE FROM journal_line_allocations WHERE journalLineId IN (SELECT id FROM journal_lines WHERE journalEntryId = ?)",
-      ).run(id);
-      db.prepare("DELETE FROM journal_lines WHERE journalEntryId = ?").run(id);
+      // Same reason as the edit path: Posted lines can't be deleted while
+      // the entry still says Posted.
+      db.prepare("UPDATE journal_entries SET status = 'Draft' WHERE id = ?").run(id);
+      clearJournalLines(id);
       db.prepare("DELETE FROM journal_entries WHERE id = ?").run(id);
     });
     run();
-    res.json({ deleted: true, entryId: id, entryNumber: entry.entryNumber });
+    res.json({ deleted: true, entryId: id, entryNumber: entry.entryNumber, wasPosted: entry.status === "Posted" });
   } catch (err: any) {
     res.status(hasHttpStatus(err) ? err.status : 500).json({ error: err.message || "Could not delete the journal entry" });
   }

@@ -671,19 +671,10 @@ export function useBulkUnpostBankTransactions() {
 }
 
 /**
- * Reverses a POSTED manual journal entry (JV) by posting its mirror image —
- * both the original and the reversal stay in the books, which is how a
- * posted entry is corrected (the ledger is a book of record; see
- * server/index.ts).
- *
- * Manual JVs only. Bank-feed postings, bills, invoices and imports are
- * refused server-side with the screen that owns them, because each of those
- * has something alongside the entry that must move with it.
- */
-/**
  * One journal entry with its lines — read on demand when the JV screen
- * pre-fills a correction. Not a hook: it is fetched in response to a click,
- * not rendered from, so a query would only add a cache entry nothing reads.
+ * pre-fills the form for an edit. Not a hook: it is fetched in response to
+ * a click, not rendered from, so a query would only add a cache entry
+ * nothing reads.
  */
 export function fetchJournalEntry(id: number): Promise<JournalEntryDetail> {
   return apiFetch(`/journal-entries/${id}`) as Promise<JournalEntryDetail>;
@@ -710,28 +701,32 @@ export type JournalEntryDetail = {
     currency: string;
     exchangeRate: number;
     memo: string;
-    /** Sub-ledger tag, so a correction can carry the party across. */
+    /** Sub-ledger tag, so an edit can carry the party across. */
     contactId: number | null;
   }[];
 };
 
-export function useReverseJournalEntry() {
+/**
+ * Edits a manual journal entry (JV) in place — the body is the same sheet
+ * the create endpoint takes, so the form sends back what it loaded.
+ *
+ * Manual JVs only, and one entity per entry. Everything else is refused
+ * server-side with the screen that owns it.
+ */
+export function useUpdateJournalEntry() {
   return useMutation({
-    mutationFn: ({ id, reversalDate, memo }: { id: number; reversalDate?: string; memo?: string }) =>
-      jsonPost(`/journal-entries/${id}/reverse`, { reversalDate, memo }) as Promise<{
-        reversed: true;
-        originalEntryId: number;
-        reversalEntryId: number;
-        reversalEntryNumber: string;
+    mutationFn: ({ id, ...body }: { id: number } & Record<string, unknown>) =>
+      jsonPost(`/journal-entries/${id}`, body, 'PUT') as Promise<{
+        ok: true;
+        updated: true;
+        journalEntry: { id: number; entryNumber: string; status: string };
       }>,
   });
 }
 
 /**
- * Deletes a DRAFT manual journal entry outright — it was never in the
- * books. A posted one is refused with a pointer to
- * `useReverseJournalEntry`, and a non-manual entry with the screen that
- * owns it.
+ * Deletes a manual journal entry, draft or posted. Non-manual entries are
+ * refused with the screen that owns them.
  */
 export function useDeleteJournalEntry() {
   return useMutation({
@@ -740,6 +735,7 @@ export function useDeleteJournalEntry() {
         deleted: true;
         entryId: number;
         entryNumber: string;
+        wasPosted: boolean;
       }>,
   });
 }
