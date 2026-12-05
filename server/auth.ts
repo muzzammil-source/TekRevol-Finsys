@@ -186,6 +186,8 @@ const RULES: Rule[] = [
   // Manual journal entries hit the ledger directly — same capability as
   // posting a bank transaction; entity access is checked per line inside.
   R("POST", /^\/api\/journal-entries$/, "post"),
+  // Importing journal entries posts them, so it is the same capability.
+  R("POST", /^\/api\/journal-entries\/bulk$/, "post"),
   // Editing or deleting a manual JV rewrites the ledger, so both need
   // `post`, not `admin`. Entity access and the ManualJournal-only scope are
   // checked inside against the entry itself.
@@ -232,6 +234,10 @@ const RULES: Rule[] = [
   R("GET", /^\/api\/contacts$/, "read"),
   R("GET", /^\/api\/contacts\/\d+\/ledger$/, "read"),
   R("POST", /^\/api\/contacts$/, "contacts.write"),
+  // Bulk customer/vendor import from the Import hub. Creating contacts,
+  // so the same capability as creating one; opening balances are not
+  // imported, which is why this does not need `post`.
+  R("POST", /^\/api\/contacts\/bulk$/, "contacts.write"),
   R("PUT", /^\/api\/contacts\/\d+$/, "contacts.write"),
   R("DELETE", /^\/api\/contacts\/\d+$/, "contacts.write"),
 

@@ -56,7 +56,7 @@ const navGroups = [
       { name: 'Journal Entry', href: '/accounting/journal-entry', icon: NotebookPen },
       // QuickBooks "Transaction Detail by Account" → Draft entries → posted
       // once reviewed (2026-10-13).
-      { name: 'Import Ledger', href: '/accounting/import', icon: FileUp },
+      { name: 'Import', href: '/accounting/import', icon: FileUp },
       { name: 'Directory', href: '/accounting/contacts', icon: Users },
     ],
   },

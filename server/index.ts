@@ -2204,6 +2204,186 @@ app.post("/api/journal-entries", (req, res) => {
   }
 });
 
+// Bulk import of manual journal entries from a mapped spreadsheet
+// (2026-12-05), for the Import hub's "Journal Entries" flow.
+//
+// A spreadsheet is a flat list of LINES; an entry is a group of them. Rows
+// are grouped by their Reference (or Entry #) when present, else by
+// date + description, which is how a QuickBooks-style export lays a journal
+// out. Each group is then validated and posted through exactly the same
+// prepareManualJournalSheet() the single-entry POST uses — same balancing,
+// FX, entity and contact rules, so an imported entry can be no looser than
+// a hand-entered one.
+//
+// All-or-nothing by default: one bad group aborts the whole file and
+// nothing is written, because a half-imported journal is worse than none.
+// Pass { allowPartial: true } to post the groups that do validate.
+app.post("/api/journal-entries/bulk", (req, res) => {
+  const body = req.body ?? {};
+  const rows: any[] = Array.isArray(body) ? body : Array.isArray(body.rows) ? body.rows : [];
+  const allowPartial = body.allowPartial === true;
+  if (rows.length === 0) return res.status(400).json({ error: "No rows to import" });
+
+  const totalRows = rows.length;
+  const errors: { row: number; reason: string }[] = [];
+  const warnings: { row: number; reason: string }[] = [];
+
+  // --- group the flat rows into entries ---------------------------------
+  type Grouped = { key: string; label: string; firstRow: number; transactionDate: string; reference: string; description: string; lines: any[] };
+  const groups = new Map<string, Grouped>();
+  rows.forEach((r, idx) => {
+    const rowNum = idx + 2;
+    const transactionDate = pickField(r, "transactionDate", "Date", "Transaction Date", "date", "txn_date");
+    const reference = pickField(r, "reference", "Reference", "Reference #", "Entry #", "Entry No", "Num", "Journal No", "ref");
+    const description = pickField(r, "description", "Description", "Memo", "Memo/Description", "Narration");
+    if (!transactionDate) {
+      errors.push({ row: rowNum, reason: "Date is required" });
+      return;
+    }
+    const key = reference ? `ref:${reference}` : `dd:${transactionDate}|${description}`;
+    if (!groups.has(key)) {
+      groups.set(key, { key, label: reference || `${transactionDate} ${description}`.trim(), firstRow: rowNum, transactionDate, reference, description, lines: [] });
+    }
+    const g = groups.get(key)!;
+    g.lines.push({
+      accountId: pickField(r, "accountId", "Account", "Account Code", "Account Id", "account_id"),
+      entityId: pickField(r, "entityId", "Entity", "entity_id"),
+      debit: pickField(r, "debit", "Debit", "Dr"),
+      credit: pickField(r, "credit", "Credit", "Cr"),
+      currency: pickField(r, "currency", "Currency"),
+      exchangeRate: pickField(r, "exchangeRate", "Rate", "Exchange Rate"),
+      contactId: pickField(r, "contactId", "Contact", "From/To", "Payee", "Name"),
+      description: pickField(r, "lineMemo", "Line Memo", "Memo", "Description"),
+      _row: rowNum,
+    });
+  });
+
+  // --- resolve the human-readable columns to ids ------------------------
+  // A spreadsheet names an account "5010" or "Bank Fees", not an id. The
+  // same goes for entities and contacts.
+  const accountByKey = new Map<string, number>();
+  for (const a of db.prepare("SELECT id, code, name FROM accounts WHERE isActive = 1").all() as any[]) {
+    accountByKey.set(String(a.code).toLowerCase(), a.id);
+    accountByKey.set(String(a.name).toLowerCase(), a.id);
+    accountByKey.set(`${a.code} ${a.name}`.toLowerCase(), a.id);
+  }
+  const entityByKey = new Map<string, number>();
+  for (const e of db.prepare("SELECT id, name FROM entities").all() as any[]) {
+    entityByKey.set(String(e.id), e.id);
+    entityByKey.set(String(e.name).toLowerCase(), e.id);
+  }
+  const contactByKey = new Map<string, number>();
+  for (const c of db.prepare("SELECT id, name FROM contacts WHERE isActive = 1").all() as any[]) {
+    contactByKey.set(String(c.name).toLowerCase(), c.id);
+  }
+  const defaultEntityId = normalizeEntityId(body.entityId);
+
+  const sheets: { group: Grouped; sheet: any }[] = [];
+  for (const g of groups.values()) {
+    const lines: any[] = [];
+    let bad = false;
+    for (const l of g.lines) {
+      const accountId = /^\d+$/.test(l.accountId) && db.prepare("SELECT id FROM accounts WHERE id = ?").get(Number(l.accountId))
+        ? Number(l.accountId)
+        : accountByKey.get(String(l.accountId).toLowerCase());
+      if (!accountId) {
+        errors.push({ row: l._row, reason: `Account "${l.accountId}" not found in the chart of accounts` });
+        bad = true;
+        continue;
+      }
+      const entityId = l.entityId ? entityByKey.get(String(l.entityId).toLowerCase()) ?? entityByKey.get(String(l.entityId)) : defaultEntityId;
+      if (!entityId) {
+        errors.push({ row: l._row, reason: l.entityId ? `Entity "${l.entityId}" not found` : "Entity is required — map an Entity column or pick one for the file" });
+        bad = true;
+        continue;
+      }
+      let contactId: number | undefined;
+      if (l.contactId) {
+        const hit = /^\d+$/.test(l.contactId) ? Number(l.contactId) : contactByKey.get(String(l.contactId).toLowerCase());
+        if (!hit) warnings.push({ row: l._row, reason: `Contact "${l.contactId}" not found — the line was imported without a From/To tag` });
+        else contactId = hit;
+      }
+      lines.push({
+        accountId, entityId,
+        debit: Number(String(l.debit).replace(/[,$\s]/g, "")) || 0,
+        credit: Number(String(l.credit).replace(/[,$\s]/g, "")) || 0,
+        currency: l.currency || "USD",
+        ...(l.exchangeRate ? { exchangeRate: Number(l.exchangeRate) } : {}),
+        ...(contactId ? { contactId } : {}),
+        description: l.description || "",
+      });
+    }
+    if (bad) continue;
+    sheets.push({ group: g, sheet: { transactionDate: g.transactionDate, reference: g.reference, description: g.description, lines } });
+  }
+
+  // --- validate every group BEFORE writing anything ---------------------
+  const validated: { group: Grouped; prepared: ReturnType<typeof prepareManualJournalSheet> }[] = [];
+  for (const { group, sheet } of sheets) {
+    try {
+      validated.push({ group, prepared: prepareManualJournalSheet(req, sheet) });
+    } catch (err: any) {
+      errors.push({ row: group.firstRow, reason: `Entry "${group.label}": ${err.message}` });
+    }
+  }
+
+  if (errors.length > 0 && !allowPartial) {
+    return res.status(400).json({
+      error: `${errors.length} problem(s) found — nothing was imported. Fix the file, or re-run allowing partial import.`,
+      totalRows, successCount: 0, failedCount: errors.length, entriesCreated: 0, errors, warnings,
+    });
+  }
+
+  // --- post them, one transaction for the whole file --------------------
+  const created: { entryNumber: string; entityId: number }[] = [];
+  try {
+    db.transaction(() => {
+      for (const { prepared } of validated) {
+        const { transactionDate, reference, description, period, prepared: lines, entityIds } = prepared;
+        const batchRef = reference || `Imported JE ${transactionDate}`;
+        for (const entityId of entityIds) {
+          const own = lines.filter((x) => x.entityId === entityId);
+          const brandId = resolveEntityBrandId(entityId);
+          const entryNumber = nextEntryNumber();
+          const currencies = [...new Set(own.map((l) => l.currency))];
+          const e = db.prepare(
+            `INSERT INTO journal_entries (entryNumber, entityId, brandId, transactionDate, postingDate, description, reference, status, source, accountingPeriod, appliedExchangeRate, exchangeRateSource)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'Draft', 'ManualJournal', ?, ?, ?)`,
+          ).run(
+            entryNumber, entityId, brandId, transactionDate, todayIso(),
+            description || batchRef, batchRef, period,
+            currencies.length === 1 ? own[0].exchangeRate : 1,
+            currencies.length === 1 ? own[0].rateSource : "per-line",
+          );
+          const entryId = Number(e.lastInsertRowid);
+          const insertLine = db.prepare(
+            `INSERT INTO journal_lines (journalEntryId, accountId, debit, credit, currency, exchangeRate, amountUSD, brandId, memo, contactId)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          );
+          for (const l of own) {
+            insertLine.run(entryId, l.accountId, l.debit / 100, l.credit / 100, l.currency, l.exchangeRate, (l.debitUSD || l.creditUSD) / 100, brandId, l.description, l.contactId);
+          }
+          // The balance trigger re-checks the lines on the way to Posted.
+          db.prepare("UPDATE journal_entries SET status = 'Posted' WHERE id = ?").run(entryId);
+          created.push({ entryNumber, entityId });
+        }
+      }
+    })();
+  } catch (err: any) {
+    return res.status(400).json({ error: `Import aborted, nothing was saved: ${err.message}`, totalRows, successCount: 0, failedCount: totalRows, entriesCreated: 0, errors, warnings });
+  }
+
+  res.json({
+    totalRows,
+    successCount: totalRows - errors.length,
+    failedCount: errors.length,
+    entriesCreated: created.length,
+    entryNumbers: created.map((c) => c.entryNumber),
+    errors,
+    warnings,
+  });
+});
+
 // One entry with its lines — what the JV screen reads to pre-fill the form
 // when correcting an entry (2026-10-21). The list endpoint returns headers
 // only, and the GL report is grouped by account, so neither can rebuild a
@@ -7476,6 +7656,109 @@ app.post("/api/contacts", (req, res) => {
     }
     res.status(hasHttpStatus(err) ? err.status : 400).json({ error: err.message || "Failed to create contact" });
   }
+});
+
+// Bulk import of customers and vendors (2026-12-05), for the Import hub's
+// Customers / Vendors flows. The single-create rules are repeated here
+// deliberately rather than looped over POST /api/contacts: a spreadsheet of
+// 500 rows should be one transaction and one summary, not 500 requests that
+// can half-succeed.
+//
+// Matches the shape /api/accounts/bulk returns, so the Import hub renders
+// one summary component for every data type.
+app.post("/api/contacts/bulk", (req, res) => {
+  const body = req.body ?? {};
+  const rows: any[] = Array.isArray(body) ? body : Array.isArray(body.rows) ? body.rows : [];
+  const defaultType = normalizeContactType(body.contactType);
+  const defaultEntityId = normalizeEntityId(body.entityId);
+
+  const totalRows = rows.length;
+  const errors: { row: number; reason: string }[] = [];
+  const warnings: { row: number; reason: string }[] = [];
+  type Prepared = { name: string; contactType: "Customer" | "Vendor"; entityId: number | null; email: string; rowNum: number };
+  const prepared: Prepared[] = [];
+
+  // Case-insensitive, same key as ux_contacts_name_type_entity, so a
+  // re-import of the same sheet skips rather than failing on the index.
+  const key = (name: string, type: string, entityId: number | null) => `${name.trim().toLowerCase()}|${type}|${entityId ?? 0}`;
+  const seen = new Set<string>(
+    (db.prepare("SELECT name, contactType, entityId FROM contacts").all() as any[])
+      .map((c) => key(c.name, c.contactType, c.entityId ?? null)),
+  );
+
+  rows.forEach((r, idx) => {
+    const rowNum = idx + 2; // +1 for zero-index, +1 for the header row
+    const name = pickField(r, "name", "Name", "Contact", "Contact Name", "Customer", "Customer Name", "Vendor", "Vendor Name", "Display Name", "Company");
+    if (!name) {
+      errors.push({ row: rowNum, reason: "Name is required" });
+      return;
+    }
+    // The sheet may say, else the flow the user picked decides.
+    const contactType = normalizeContactType(pickField(r, "contactType", "Type", "Contact Type", "contact_type")) ?? defaultType;
+    if (!contactType) {
+      errors.push({ row: rowNum, reason: 'Type must be Customer or Vendor' });
+      return;
+    }
+
+    const rawEntity = pickField(r, "entityId", "Entity", "entity_id", "Entity Name");
+    let entityId: number | null = defaultEntityId;
+    if (rawEntity) {
+      const byId = /^\d+$/.test(rawEntity) ? db.prepare("SELECT id FROM entities WHERE id = ?").get(Number(rawEntity)) as any : null;
+      const byName = byId ? null : db.prepare("SELECT id FROM entities WHERE lower(name) = lower(?)").get(rawEntity) as any;
+      const hit = byId || byName;
+      if (!hit) {
+        errors.push({ row: rowNum, reason: `Entity "${rawEntity}" does not exist` });
+        return;
+      }
+      entityId = hit.id;
+    }
+
+    // Same rule as the single create: a customer is billed by one legal
+    // entity, so its receivable can't float across all of them.
+    if (contactType === "Customer" && entityId === null) {
+      errors.push({ row: rowNum, reason: "A customer must belong to one entity — only vendors can be Shared" });
+      return;
+    }
+    if (entityId !== null && !canAccessEntity(req, entityId)) {
+      errors.push({ row: rowNum, reason: "You don't have access to that entity" });
+      return;
+    }
+    if (entityId === null && !canAccessEntity(req, null)) {
+      errors.push({ row: rowNum, reason: "Creating Shared records requires access to all entities" });
+      return;
+    }
+
+    const k = key(name, contactType, entityId);
+    if (seen.has(k)) {
+      warnings.push({ row: rowNum, reason: `"${name}" already exists as a ${contactType} here — skipped` });
+      return;
+    }
+    seen.add(k);
+
+    const email = pickField(r, "email", "Email", "Email Address", "e-mail");
+    prepared.push({ name: name.trim(), contactType, entityId, email, rowNum });
+  });
+
+  // Opening balances are deliberately NOT imported: they post a journal
+  // entry (Dr A/R / Cr OBE), which needs `post`, not `contacts.write`, and
+  // silently booking equity off a spreadsheet column is the kind of thing
+  // that should be done one contact at a time, visibly.
+  const insert = db.prepare(
+    "INSERT INTO contacts (name, contactType, entityId, email, isActive) VALUES (?, ?, ?, ?, 1)",
+  );
+  let inserted = 0;
+  try {
+    db.transaction(() => {
+      for (const p of prepared) {
+        insert.run(p.name, p.contactType, p.entityId, p.email);
+        inserted += 1;
+      }
+    })();
+  } catch (err: any) {
+    return res.status(400).json({ error: `Import aborted, nothing was saved: ${err.message}`, totalRows, successCount: 0, failedCount: totalRows, errors, warnings });
+  }
+
+  res.json({ totalRows, successCount: inserted, failedCount: errors.length, errors, warnings });
 });
 
 app.put("/api/contacts/:id", (req, res) => {

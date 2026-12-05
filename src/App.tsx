@@ -13,7 +13,7 @@ import ReportsBrandPnl from "@/pages/reports-brand-pnl";
 import ReportsRevenueStreams from "@/pages/reports-revenue-streams";
 import ReportsTrends from "@/pages/reports-trends";
 import ReportsExecutive from "@/pages/reports-executive";
-import ImportLedger from "@/pages/import-ledger";
+import ImportHub from "@/pages/import-ledger";
 import ReportsAging from "@/pages/reports-aging";
 import ReportsIntercompany from "@/pages/reports-intercompany";
 import Accounts from "@/pages/accounts";
@@ -71,7 +71,7 @@ function Router() {
         {/* Staging a file needs `import`; posting the batch needs `post`,
             both enforced server-side. The page itself is open to anyone who
             can see the books. */}
-        <Route path="/accounting/import" component={ImportLedger} />
+        <Route path="/accounting/import" component={ImportHub} />
 
         {/* Reports */}
         <Route path="/reports/profit-loss">{() => <FinancialStatements report="pnl" />}</Route>

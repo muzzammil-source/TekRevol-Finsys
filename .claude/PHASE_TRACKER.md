@@ -5001,3 +5001,75 @@ an audit log is now a materially more valuable piece of work than it was.
 `pnpm run typecheck` clean, 25/25 tests pass, `pnpm run build` clean.
 
 **Deploy is still blocked** — see the note below; this commit inherits it.
+
+---
+
+## 2026-12-05 — "Import Ledger" becomes the Import hub
+
+**Renamed:** nav item, page heading and route component are now **Import**.
+The route `/accounting/import` and every existing API are unchanged, so
+links and the QuickBooks path keep working.
+
+**Three steps**, driven entirely by `src/lib/import-types.ts`:
+1. pick a data type — COA, Journal Entries, Customers, Bank Data, Vendors;
+2. browse a CSV/XLSX, with a per-type **sample template** generated from the
+   same field list (download is a real .xlsx built by SheetJS);
+3. map columns → fields, with auto-matching, a dropdown per field, a
+   five-row preview and row-level validation before anything is sent.
+
+Adding a sixth type is an entry in `IMPORT_TYPES`, not another screen.
+
+**Parsing happens in the browser** (SheetJS reads CSV and XLSX alike), so
+the mapping grid and preview work on real rows before a request is made.
+Each type then dispatches to the endpoint that already owns that data:
+COA → `/api/accounts/bulk`, Customers/Vendors → `/api/contacts/bulk`,
+Journal → `/api/journal-entries/bulk`, Bank → `/api/bank-transactions/import`
+(the file itself plus the mapping, because that parser also handles OFX/QBO
+and does the duplicate hashing).
+
+**The QuickBooks importer is untouched**, moved verbatim into
+`src/components/import/quickbooks-flow.tsx` and offered as one of two
+shapes under Journal Entries — a QB "Transaction Detail by Account" report
+is not a flat table, so it has no columns to map and keeps its own
+upload → review accounts → Draft → post flow.
+
+**New backend** (both additive, nothing existing changed):
+- `POST /api/contacts/bulk` — one transaction, one summary. Duplicates are
+  skipped as warnings on the same case-insensitive key as the unique index,
+  so re-importing an overlapping sheet is safe. Opening balances are
+  deliberately NOT imported: they post a journal entry, which is `post`,
+  not `contacts.write`, and booking equity off a spreadsheet column should
+  be visible and one-at-a-time.
+- `POST /api/journal-entries/bulk` — rows are lines, grouped by Reference
+  (else date + description). Account / Entity / Contact resolve by code, id
+  or name. Every group goes through the **same** `prepareManualJournalSheet()`
+  the single-entry POST uses, so an imported entry is no looser than a
+  hand-entered one. All-or-nothing unless `allowPartial`.
+- RBAC rules registered for both (`post`, `contacts.write`).
+
+**Verified** against the dev server, end to end in the browser:
+- step 1 lists all five types; nav and heading read "Import";
+- a CSV with deliberately non-exact headers (`Customer Name`, `E-Mail`)
+  auto-mapped correctly, previewed "3 row(s) look valid", and imported —
+  all three customers confirmed in the database with the right entity;
+- the entity guard works: with no Entity column and none picked, Import is
+  disabled and the hint says so;
+- re-importing the same sheet (with one name in different case) skipped both
+  duplicates as warnings and imported only the genuinely new row;
+- a journal file naming an account that doesn't exist was refused `400`
+  with nothing written;
+- a balanced two-line file referencing accounts and a contact **by name**
+  posted `JE-2026-000001`, correctly grouped by Reference, with the
+  From/To tag on the right line and the trial balance equal;
+- COA import created both accounts with auto-assigned codes.
+
+All test rows were removed afterwards; the ledger is back to the clean
+state (0 entities / accounts / entries, 2 pre-existing Shared contacts,
+1 user), `foreign_key_check` clean.
+
+`pnpm run typecheck` clean, 25/25 tests pass, `pnpm run build` clean.
+
+**Known gap:** the browser-side preview validates shape (required, number,
+date, enum, debit-xor-credit), not existence — an account or contact name
+that doesn't exist is only caught by the server. For journal entries that
+means a refusal after upload rather than a red row in the preview.

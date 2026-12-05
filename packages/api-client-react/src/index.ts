@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 const BASE = '/api';
 
@@ -171,6 +171,43 @@ export function useUpdateAccount() {
 export function useDeleteAccount() {
   return useMutation({
     mutationFn: ({ id }: { id: number }) => apiFetch(`/accounts/${id}`, { method: 'DELETE' }),
+  });
+}
+
+export type BulkImportSummary = {
+  totalRows: number;
+  successCount: number;
+  failedCount: number;
+  errors: { row: number; reason: string }[];
+  warnings?: { row: number; reason: string }[];
+  /** Journal-entry import only. */
+  entriesCreated?: number;
+  entryNumbers?: string[];
+};
+
+/**
+ * Bulk customer / vendor import from the Import hub. Opening balances are
+ * deliberately not part of it — those post a journal entry.
+ */
+export function useBulkImportContacts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { rows: Record<string, unknown>[]; contactType?: ContactType; entityId?: number | null }) =>
+      jsonPost('/contacts/bulk', body) as Promise<BulkImportSummary>,
+    onSuccess: () => qc.invalidateQueries({ queryKey: getListContactsQueryKey() }),
+  });
+}
+
+/**
+ * Bulk journal-entry import. Rows are LINES; the server groups them into
+ * entries by Reference (or date + description) and runs each group through
+ * the same validation a hand-entered sheet gets. All-or-nothing unless
+ * `allowPartial` is set.
+ */
+export function useBulkImportJournalEntries() {
+  return useMutation({
+    mutationFn: (body: { rows: Record<string, unknown>[]; entityId?: number | null; allowPartial?: boolean }) =>
+      jsonPost('/journal-entries/bulk', body) as Promise<BulkImportSummary>,
   });
 }
 
