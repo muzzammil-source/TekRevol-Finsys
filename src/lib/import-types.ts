@@ -196,6 +196,44 @@ export function applyMapping(mapping: Record<string, string>, row: Record<string
   return out;
 }
 
+const MONTHS: Record<string, string> = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+};
+
+/**
+ * The same date rule the server applies — a mirror of parseDate() in
+ * server/qb-import.ts.
+ *
+ * It has to be the same rule, not merely a similar one: the preview used
+ * Date.parse, which happily accepts "01/31/2026", while the importer
+ * demands YYYY-MM-DD. That gap is what let a file read "822 row(s) look
+ * valid" and then fail on every entry. Slash dates resolve MONTH first
+ * unless the first part is over 12.
+ */
+export function parseImportDate(raw: string): string | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(s);
+  if (m) {
+    const [, a, b, y] = m;
+    let month = a, day = b;
+    if (Number(a) > 12 && Number(b) <= 12) { month = b; day = a; }
+    const year = y.length === 2 ? `20${y}` : y;
+    const mm = month.padStart(2, '0');
+    const dd = day.padStart(2, '0');
+    if (Number(mm) < 1 || Number(mm) > 12 || Number(dd) < 1 || Number(dd) > 31) return null;
+    return `${year}-${mm}-${dd}`;
+  }
+  m = /^([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(s);
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) return `${m[3]}-${MONTHS[m[1].slice(0, 3).toLowerCase()]}-${m[2].padStart(2, '0')}`;
+  m = /^(\d{1,2})\s+([A-Za-z]{3,})\.?\s+(\d{4})$/.exec(s);
+  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) return `${m[3]}-${MONTHS[m[2].slice(0, 3).toLowerCase()]}-${m[1].padStart(2, '0')}`;
+  return null;
+}
+
 export type RowProblem = { row: number; reason: string };
 
 /** Everything the preview can catch without the server: required, kind, enum, per-type rules. */
@@ -214,8 +252,8 @@ export function validateRows(def: ImportTypeDef, mapping: Record<string, string>
       if (field.kind === 'number' && !Number.isFinite(Number(value.replace(/[,$\s]/g, '')))) {
         problems.push({ row: rowNum, reason: `${field.label} "${value}" is not a number` });
       }
-      if (field.kind === 'date' && Number.isNaN(Date.parse(value))) {
-        problems.push({ row: rowNum, reason: `${field.label} "${value}" is not a date` });
+      if (field.kind === 'date' && !parseImportDate(value)) {
+        problems.push({ row: rowNum, reason: `${field.label} "${value}" is not a date this importer recognises — use YYYY-MM-DD` });
       }
       if (field.kind === 'enum' && field.options && !field.options.some((o) => o.toLowerCase() === value.toLowerCase())) {
         problems.push({ row: rowNum, reason: `${field.label} must be one of ${field.options.join(', ')} (got "${value}")` });
@@ -225,4 +263,131 @@ export function validateRows(def: ImportTypeDef, mapping: Record<string, string>
     if (extra) problems.push({ row: rowNum, reason: extra });
   });
   return problems;
+}
+
+// ---------------------------------------------------------------------------
+// Checks that need to know what is already in the database, and checks that
+// only make sense once rows are grouped into entries (2026-12-08).
+//
+// These exist because the preview and the importer disagreed: the preview
+// validated a row at a time and said "822 row(s) look valid", then the
+// server grouped those rows into entries and refused 398 of them. Shape is
+// not validity — an entry is the unit that has to balance, and an account
+// name is only valid if it exists.
+
+export type ImportContext = {
+  accounts: { id: number; code: string; name: string; entityId: number | null; isActive?: number }[];
+  entities: { id: number; name: string }[];
+  contacts: { id: number; name: string }[];
+  /** Used for lines whose Entity column is blank. */
+  defaultEntityId?: string;
+};
+
+const cents = (v: unknown) => Math.round((Number(String(v ?? '').replace(/[,$\s]/g, '')) || 0) * 100);
+
+function findAccount(ctx: ImportContext, raw: string) {
+  const k = raw.trim().toLowerCase();
+  if (!k) return undefined;
+  return ctx.accounts.find((a) =>
+    String(a.id) === k
+    || String(a.code).toLowerCase() === k
+    || a.name.toLowerCase() === k
+    || `${a.code} ${a.name}`.toLowerCase() === k);
+}
+function findEntity(ctx: ImportContext, raw: string) {
+  const k = raw.trim().toLowerCase();
+  if (!k) return undefined;
+  return ctx.entities.find((e) => String(e.id) === k || e.name.toLowerCase() === k);
+}
+
+/**
+ * Everything the preview can only judge with the database in hand: do the
+ * named account / entity / contact exist, and — for journal entries — do
+ * the rows group into entries that each have two sides and balance.
+ */
+export function validateAgainstContext(
+  def: ImportTypeDef,
+  mapping: Record<string, string>,
+  rawRows: Record<string, unknown>[],
+  ctx: ImportContext,
+): RowProblem[] {
+  const problems: RowProblem[] = [];
+  const rows = rawRows.map((r, i) => ({ row: i + 2, v: applyMapping(mapping, r) }));
+
+  // --- names that must already exist ------------------------------------
+  for (const { row, v } of rows) {
+    if (def.fields.some((f) => f.key === 'account') && v.account && !findAccount(ctx, v.account)) {
+      problems.push({ row, reason: `Account "${v.account}" is not in the chart of accounts` });
+    }
+    if (def.fields.some((f) => f.key === 'entity') && v.entity && !findEntity(ctx, v.entity)) {
+      problems.push({ row, reason: `Entity "${v.entity}" does not exist` });
+    }
+    if (def.fields.some((f) => f.key === 'contact') && v.contact
+      && !ctx.contacts.some((c) => c.name.toLowerCase() === v.contact.trim().toLowerCase())) {
+      // The server imports the line anyway, untagged — a warning, not a stop.
+      problems.push({ row, reason: `Contact "${v.contact}" not found — the line will import without a From/To tag` });
+    }
+  }
+
+  if (def.id !== 'journal-entries') return problems;
+
+  // --- grouping, exactly as the server groups ---------------------------
+  const groups = new Map<string, { label: string; firstRow: number; rows: typeof rows }>();
+  for (const r of rows) {
+    const ref = r.v.reference ?? '';
+    const key = ref ? `ref:${ref}` : `dd:${r.v.transactionDate ?? ''}|${r.v.description ?? ''}`;
+    if (!groups.has(key)) groups.set(key, { label: ref || `${r.v.transactionDate ?? ''} ${r.v.description ?? ''}`.trim(), firstRow: r.row, rows: [] });
+    groups.get(key)!.rows.push(r);
+  }
+
+  for (const g of groups.values()) {
+    if (g.rows.length < 2) {
+      problems.push({
+        row: g.firstRow,
+        reason: `Entry "${g.label}" has only one line. Rows are grouped by Reference — give both sides the same Reference, or the same date and description.`,
+      });
+      continue;
+    }
+    // Totals in cents, and per entity, because each entity's own lines must
+    // balance too — a cross-entity sheet posts one entry per entity.
+    let dr = 0, cr = 0;
+    const perEntity = new Map<string, { dr: number; cr: number }>();
+    for (const r of g.rows) {
+      const d = cents(r.v.debit), c = cents(r.v.credit);
+      dr += d; cr += c;
+      const ent = (r.v.entity && findEntity(ctx, r.v.entity)?.name) || ctx.defaultEntityId || '(file entity)';
+      const slot = perEntity.get(ent) ?? { dr: 0, cr: 0 };
+      slot.dr += d; slot.cr += c;
+      perEntity.set(ent, slot);
+    }
+    if (dr !== cr) {
+      problems.push({
+        row: g.firstRow,
+        reason: `Entry "${g.label}" does not balance: debits ${(dr / 100).toFixed(2)} vs credits ${(cr / 100).toFixed(2)}`,
+      });
+      continue;
+    }
+    for (const [name, t] of perEntity) {
+      if (t.dr !== t.cr) {
+        problems.push({
+          row: g.firstRow,
+          reason: `Entry "${g.label}": ${name}'s own lines don't balance (${(t.dr / 100).toFixed(2)} vs ${(t.cr / 100).toFixed(2)}). Use a Due From / To Affiliates line to move value between entities.`,
+        });
+      }
+    }
+  }
+  return problems;
+}
+
+/** How the rows group into entries — shown so the grouping is never a surprise. */
+export function groupSummary(mapping: Record<string, string>, rawRows: Record<string, unknown>[]) {
+  const keys = new Set<string>();
+  let withoutReference = 0;
+  for (const raw of rawRows) {
+    const v = applyMapping(mapping, raw);
+    const ref = v.reference ?? '';
+    if (!ref) withoutReference += 1;
+    keys.add(ref ? `ref:${ref}` : `dd:${v.transactionDate ?? ''}|${v.description ?? ''}`);
+  }
+  return { entries: keys.size, withoutReference };
 }

@@ -2,7 +2,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
 const BASE = '/api';
 
-export type ApiError = Error & { status?: number; code?: string };
+export type ApiError = Error & {
+  status?: number;
+  code?: string;
+  /** The parsed error body, when the server sent JSON. */
+  details?: { error?: string; errors?: { row: number; reason: string }[]; warnings?: { row: number; reason: string }[] } & Record<string, unknown>;
+};
 
 // Fired when the server says the session is gone (401) or a temporary
 // password must be changed first — the AuthProvider listens and re-checks
@@ -31,6 +36,12 @@ async function apiFetch(path: string, opts?: RequestInit) {
     const error = new Error(reason ?? `API ${path}: ${res.status} ${text}`) as ApiError;
     error.status = res.status;
     error.code = code;
+    // The whole parsed body, so a caller can show what the sentence
+    // summarises. A bulk import answers { error, errors: [{row, reason}] }
+    // and the per-row reasons are the useful part — without this the UI
+    // can only repeat "398 problem(s) found", which tells nobody which
+    // rows or why.
+    try { error.details = JSON.parse(text); } catch { /* not JSON */ }
     if (typeof window !== 'undefined' && !path.startsWith('/auth/') && (res.status === 401 || code === 'PASSWORD_CHANGE_REQUIRED')) {
       window.dispatchEvent(new Event(AUTH_EVENT));
     }

@@ -15,7 +15,7 @@ import {
   assertEntityAccess,
   assertCapability,
 } from "./auth";
-import { parseTransactionDetailByAccount, pairTransactions, inferAccountType } from "./qb-import";
+import { parseTransactionDetailByAccount, pairTransactions, inferAccountType, parseDate as parseImportDate } from "./qb-import";
 import { backupConfigFor, listBackups, runBackup, scheduleBackups } from "./backup";
 import {
   Configuration,
@@ -2227,18 +2227,36 @@ app.post("/api/journal-entries/bulk", (req, res) => {
   const totalRows = rows.length;
   const errors: { row: number; reason: string }[] = [];
   const warnings: { row: number; reason: string }[] = [];
+  const ambiguousDates: { row: number; raw: string; read: string }[] = [];
 
   // --- group the flat rows into entries ---------------------------------
   type Grouped = { key: string; label: string; firstRow: number; transactionDate: string; reference: string; description: string; lines: any[] };
   const groups = new Map<string, Grouped>();
   rows.forEach((r, idx) => {
     const rowNum = idx + 2;
-    const transactionDate = pickField(r, "transactionDate", "Date", "Transaction Date", "date", "txn_date");
+    const rawDate = pickField(r, "transactionDate", "Date", "Transaction Date", "date", "txn_date");
     const reference = pickField(r, "reference", "Reference", "Reference #", "Entry #", "Entry No", "Num", "Journal No", "ref");
     const description = pickField(r, "description", "Description", "Memo", "Memo/Description", "Narration");
-    if (!transactionDate) {
+    if (!rawDate) {
       errors.push({ row: rowNum, reason: "Date is required" });
       return;
+    }
+    // A real export almost never writes ISO: QuickBooks and Excel emit
+    // 01/31/2026, 31-Jan-2026 and friends. The sheet validator downstream
+    // demands YYYY-MM-DD, so normalise here with the same parser the
+    // QuickBooks importer uses (server/qb-import.ts, covered by tests)
+    // rather than rejecting a whole file over its date style.
+    const transactionDate = parseImportDate(rawDate);
+    if (!transactionDate) {
+      errors.push({ row: rowNum, reason: `Date "${rawDate}" is not a date this importer recognises — use YYYY-MM-DD` });
+      return;
+    }
+    // A slash date whose parts are both <= 12 is genuinely ambiguous, and
+    // parseImportDate resolves it as MONTH first. Say so rather than let a
+    // whole file land in the wrong month silently.
+    const slash = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(rawDate);
+    if (slash && Number(slash[1]) <= 12 && Number(slash[2]) <= 12 && slash[1] !== slash[2]) {
+      ambiguousDates.push({ row: rowNum, raw: rawDate, read: transactionDate });
     }
     const key = reference ? `ref:${reference}` : `dd:${transactionDate}|${description}`;
     if (!groups.has(key)) {
@@ -2257,6 +2275,14 @@ app.post("/api/journal-entries/bulk", (req, res) => {
       _row: rowNum,
     });
   });
+
+  if (ambiguousDates.length > 0) {
+    const f = ambiguousDates[0];
+    warnings.push({
+      row: f.row,
+      reason: `${ambiguousDates.length} date(s) like "${f.raw}" could be read either way — taken as month/day, so ${f.raw} = ${f.read}. Use YYYY-MM-DD if that is wrong.`,
+    });
+  }
 
   // --- resolve the human-readable columns to ids ------------------------
   // A spreadsheet names an account "5010" or "Bank Fees", not an id. The

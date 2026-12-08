@@ -5073,3 +5073,63 @@ state (0 entities / accounts / entries, 2 pre-existing Shared contacts,
 date, enum, debit-xor-credit), not existence — an account or contact name
 that doesn't exist is only caught by the server. For journal entries that
 means a refusal after upload rather than a red row in the preview.
+
+---
+
+## 2026-12-08 — Import: preview said valid, importer refused 398 entries
+
+**Reported:** an 822-row journal file previewed as "822 row(s) look valid",
+then failed with "398 problem(s) found — nothing was imported."
+
+**Root cause, reproduced:** the file's dates were not ISO. The preview
+validated dates with `Date.parse`, which accepts `01/31/2026`; the importer
+demands `YYYY-MM-DD`. Every entry therefore failed one check the preview
+never ran. The count was 398 rather than 822 because **the error is per
+ENTRY, not per row** — 822 lines grouped into ~398 entries. A 400-line /
+200-entry fixture with US dates reproduced it exactly: 200 errors, all
+"A transaction date (YYYY-MM-DD) is required".
+
+**Four fixes**
+1. **The importer normalises dates** with `parseDate` from
+   `server/qb-import.ts` — the same tested parser the QuickBooks flow uses
+   (ISO, `01/31/2026`, `31-Jan-2026`, 2-digit years). A real export almost
+   never writes ISO, so rejecting a file over its date style was the wrong
+   behaviour. A slash date whose parts are both ≤ 12 is genuinely
+   ambiguous: it resolves **month first** and says so once in `warnings`,
+   naming the interpretation, rather than silently landing a file in the
+   wrong month.
+2. **`apiFetch` keeps the error body** on the thrown `ApiError` as
+   `details`. It previously kept only `{ error }`'s sentence and dropped
+   `errors: [{row, reason}]`, which is why the UI could only repeat the
+   count. This was the actual "generic count" bug.
+3. **The preview runs the checks it was missing.** `validateAgainstContext`
+   groups rows exactly as the server does and flags: an entry with one
+   line, an entry that doesn't balance, an entity's own lines not balancing
+   within an entry, and account / entity / contact names that don't exist.
+   The date rule is now a mirror of the server's parser, not `Date.parse`.
+   The preview also shows the grouping — "7 line(s) → 4 entries" — so the
+   Reference grouping is never a surprise.
+4. **Partial import is reachable.** The backend always supported
+   `allowPartial`; the UI never set it. There is now an "Import the entries
+   that are valid" button when problems exist, and a failed import renders
+   the server's row-level reasons instead of vanishing into a toast.
+
+**Verified** against the dev ledger, API and browser:
+- US-format dates: 50 entries created, 0 errors (was: total refusal);
+- `03/04/2026`: imported, with the warning naming it as 2026-03-04;
+- unbalanced entry: `400` whose body carries
+  `[{row: 2, reason: 'Entry "BAD-1": … debits (100.00) and credits (90.00) must be equal'}]`;
+- partial import: 1 good entry posted, the bad one reported by row;
+- in the browser, a file with an unbalanced entry, an unknown account and a
+  one-sided entry was flagged **before upload** with all three reasons and
+  the correct rows, and the partial button posted the one valid entry.
+
+Fixture data removed afterwards; the ledger is back to 0 entities /
+accounts / entries, `foreign_key_check` clean.
+
+`pnpm run typecheck` clean, 25/25 tests pass, `pnpm run build` clean.
+
+**Still true:** the preview's account/entity/contact check uses the lists
+the page has loaded, so it is as fresh as the page. A chart changed in
+another tab mid-import could still surprise the server — the server
+remains the authority, which is why its reasons are now shown.

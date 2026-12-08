@@ -2,8 +2,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   useBulkImportAccounts, useBulkImportContacts, useBulkImportJournalEntries,
-  useImportBankStatement, useListBankAccounts, useListEntities,
-  type BulkImportSummary,
+  useImportBankStatement, useListAccounts, useListBankAccounts, useListContacts, useListEntities,
+  type ApiError, type BulkImportSummary,
 } from '@workspace/api-client-react';
 import { SurfaceCard } from '@/components/layout';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -14,7 +14,7 @@ import { entityLabel } from '@/lib/constants';
 import { useToast } from '@/hooks/use-toast';
 import { AlertTriangle, CheckCircle2, Download, FileUp, Upload } from 'lucide-react';
 import {
-  applyMapping, autoMap, validateRows,
+  applyMapping, autoMap, groupSummary, validateAgainstContext, validateRows,
   type ImportTypeDef, type RowProblem,
 } from '@/lib/import-types';
 
@@ -63,6 +63,10 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
   const entities = useMemo(() => (entitiesData || []) as any[], [entitiesData]);
   const { data: bankAccountsData } = useListBankAccounts();
   const bankAccounts = useMemo(() => (bankAccountsData || []) as any[], [bankAccountsData]);
+  // Needed so the preview can tell whether a named account, entity or
+  // contact actually exists — the server's checks, run before upload.
+  const { data: accountsData } = useListAccounts();
+  const { data: contactsData } = useListContacts();
 
   const importAccounts = useBulkImportAccounts();
   const importContacts = useBulkImportContacts();
@@ -70,9 +74,21 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
   const importBank = useImportBankStatement();
   const busy = importAccounts.isPending || importContacts.isPending || importJournal.isPending || importBank.isPending;
 
-  const problems = useMemo(
-    () => (rows.length ? validateRows(def, mapping, rows) : []),
-    [def, mapping, rows],
+  const problems = useMemo(() => {
+    if (!rows.length) return [];
+    const ctx = {
+      accounts: (accountsData || []) as any[],
+      entities: entities as any[],
+      contacts: (contactsData || []) as any[],
+      defaultEntityId: entityId ? entities.find((e) => String(e.id) === entityId)?.name : undefined,
+    };
+    // Shape first, then everything that needs the database or the grouping.
+    return [...validateRows(def, mapping, rows), ...validateAgainstContext(def, mapping, rows, ctx)];
+  }, [def, mapping, rows, accountsData, contactsData, entities, entityId]);
+
+  const grouping = useMemo(
+    () => (def.id === 'journal-entries' && rows.length ? groupSummary(mapping, rows) : null),
+    [def.id, mapping, rows],
   );
   const byRow = useMemo(() => problemsByRow(problems), [problems]);
   const missingRequired = def.fields.filter((f) => f.required && !mapping[f.key]);
@@ -128,8 +144,11 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
   };
 
   // ---- Step 3: run it ---------------------------------------------------
-  const run = () => {
-    if (!canRun) return;
+  // `partial` is a parameter rather than state: the partial button has to
+  // act on this click, and a setState would not be readable until the next
+  // render.
+  const run = (partial = false) => {
+    if (!canRun && !partial) return;
     const mapped = rows.map((r) => applyMapping(mapping, r));
     const done = (res: BulkImportSummary, noun: string) => {
       setSummary(res);
@@ -140,7 +159,22 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
         variant: res.failedCount ? 'destructive' : undefined,
       });
     };
-    const failed = (err: any) => toast({ title: 'Import failed', description: err.message, variant: 'destructive' });
+    const failed = (err: ApiError) => {
+      // The server answers { error, errors: [{row, reason}] }. Showing only
+      // the sentence leaves the user with a count and no idea which rows —
+      // keep the detail and render it like a finished import's problems.
+      const detail = err.details;
+      if (detail?.errors?.length) {
+        setSummary({
+          totalRows: rows.length,
+          successCount: 0,
+          failedCount: detail.errors.length,
+          errors: detail.errors,
+          warnings: detail.warnings ?? [],
+        });
+      }
+      toast({ title: 'Import failed', description: err.message, variant: 'destructive' });
+    };
 
     if (def.id === 'coa') {
       // This endpoint takes the sheet's own column names.
@@ -160,7 +194,7 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
     }
     if (def.id === 'journal-entries') {
       importJournal.mutate(
-        { rows: mapped, entityId: entityId ? Number(entityId) : null },
+        { rows: mapped, entityId: entityId ? Number(entityId) : null, allowPartial: partial },
         { onSuccess: (res) => done(res, 'lines'), onError: failed },
       );
       return;
@@ -333,6 +367,12 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
           <SurfaceCard padded={false}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
               <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preview — first 5 rows</div>
+              {grouping && (
+                <span className="text-[11px] text-muted-foreground" data-grouping-summary>
+                  {rows.length} line(s) → <strong>{grouping.entries}</strong> entr{grouping.entries === 1 ? 'y' : 'ies'}
+                  {grouping.withoutReference > 0 && <> · {grouping.withoutReference} line(s) have no Reference, grouped by date + description</>}
+                </span>
+              )}
               {problems.length === 0 ? (
                 <Badge variant="outline" className="border-transparent bg-emerald-50 text-[10px] text-emerald-800">
                   <CheckCircle2 className="mr-1 size-3" /> {rows.length} row(s) look valid
@@ -395,9 +435,19 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
                         ? <>Pick an entity, or map an Entity column.</>
                         : <>Ready: {rows.length} row(s) will become {def.creates}.</>}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button variant="outline" onClick={reset} disabled={busy}>Start over</Button>
-                <Button onClick={run} disabled={!canRun || busy} data-run-import>
+                {def.id === 'journal-entries' && problems.length > 0 && missingRequired.length === 0 && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => run(true)}
+                    data-run-partial
+                  >
+                    {busy ? 'Importing…' : 'Import the entries that are valid'}
+                  </Button>
+                )}
+                <Button onClick={() => run(false)} disabled={!canRun || busy} data-run-import>
                   {busy ? 'Importing…' : `Import ${rows.length} row(s)`}
                 </Button>
               </div>
