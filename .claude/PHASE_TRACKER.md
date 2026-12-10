@@ -5133,3 +5133,56 @@ accounts / entries, `foreign_key_check` clean.
 the page has loaded, so it is as fresh as the page. A chart changed in
 another tab mid-import could still surprise the server — the server
 remains the authority, which is why its reasons are now shown.
+
+---
+
+## 2026-12-10 — Undo a whole import
+
+**Asked:** "I imported a batch to check reporting — how do I take it back out?"
+
+**What already existed, and the hole in it.** `POST /api/import-batches/:id/discard`
+deletes a batch's entries, but only **Draft** ones, and refuses a POSTED
+batch outright ("void its entries instead"). Worse, only the **QuickBooks**
+flow ever created an `import_batches` row — **the spreadsheet importer
+added on 2026-12-05 created none and never stamped `importBatchId`**, so a
+mapped import left entries indistinguishable from hand-typed ones. "Undo
+that import" had nothing to work from. That was a gap in the importer as
+shipped, not a missing nice-to-have.
+
+**Built**
+- The bulk JE importer now opens an `import_batches` row
+  (`source: 'Spreadsheet'`, filename, row/entry counts, POSTED) and stamps
+  `importBatchId` on every entry it posts. The response carries `batchId`.
+- `POST /api/import-batches/:id/undo` — deletes every entry of a batch,
+  **posted included**, with lines and allocations, and marks the batch
+  DISCARDED. Guards: refused if any of its lines is in a completed
+  reconciliation; aborts on a locked period; entity-checked per entry.
+  Entries are flipped to Draft inside the transaction first, the same
+  sequencing the bank-feed undo and manual-JV delete use. Capability
+  `post` (deleting posted entries), not the lighter `import`.
+- **Recent imports moved to the Import hub** with an Undo action, because a
+  batch can now come from either importer and undoing "the file I just
+  loaded" shouldn't depend on remembering which flow made it. The
+  QuickBooks flow's own duplicate history table was removed.
+- The confirmation states plainly that this deletes rather than reverses,
+  and that nothing records the entries existed — same trade-off as the
+  manual-JV delete, same absence of an audit log.
+
+**Verified** on the dev ledger, API and browser:
+- importing 60 lines created 30 entries **and** a batch row listed as
+  POSTED with its filename and entry count;
+- undo removed exactly those 30, returning entry/line counts and the trial
+  balance to the pre-import baseline, no orphan lines;
+- **a hand-typed entry posted before the import survived** — only the
+  batch's own entries went;
+- the batch is marked DISCARDED and a second undo is refused `400`;
+- in the browser the hub lists both batches, offering Undo on the POSTED
+  one and nothing on the undone one.
+
+Test data removed; ledger back to 0 entities / accounts / entries.
+`pnpm run typecheck` clean, 25/25 tests pass, `pnpm run build` clean.
+
+**Does not cover the import already run before this shipped.** Those
+entries carry no `importBatchId`, so there is no batch to undo — they have
+to be identified by `createdAt` and removed directly. Imports from here on
+are undoable.

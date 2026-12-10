@@ -1025,6 +1025,23 @@ export function useCommitQuickBooksImport() {
 export function usePostImportBatch() {
   return useMutation({ mutationFn: (data: { batchId: number }) => jsonPost(`/import-batches/${data.batchId}/post`) });
 }
+/**
+ * Undoes a whole import: deletes every journal entry the batch created,
+ * posted ones included, and marks the batch DISCARDED. Unlike discard,
+ * which only ever removed Drafts, this is how an import you ran to look
+ * at the reports is taken back out of the ledger.
+ */
+export function useUndoImportBatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id }: { id: number }) =>
+      jsonPost(`/import-batches/${id}/undo`) as Promise<{
+        batchId: number; status: string; deletedEntries: number; entryNumbers: string[];
+      }>,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['import-batches'] }); },
+  });
+}
+
 export function useDiscardImportBatch() {
   return useMutation({ mutationFn: (data: { batchId: number }) => jsonPost(`/import-batches/${data.batchId}/discard`) });
 }

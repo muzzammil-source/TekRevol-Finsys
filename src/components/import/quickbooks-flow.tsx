@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   useListAccounts, useListEntities, usePreviewQuickBooksImport, useCommitQuickBooksImport,
-  usePostImportBatch, useDiscardImportBatch, useImportBatches,
+  usePostImportBatch, useDiscardImportBatch,
   type ImportPreview, type ImportAccountDecision,
 } from '@workspace/api-client-react';
 import { SurfaceCard } from '@/components/layout';
@@ -59,7 +59,6 @@ export function QuickBooksFlow() {
   const commitMutation = useCommitQuickBooksImport();
   const postMutation = usePostImportBatch();
   const discardMutation = useDiscardImportBatch();
-  const { data: batches } = useImportBatches();
 
   React.useEffect(() => {
     const first = ((entities || []) as any[])[0];
@@ -390,42 +389,8 @@ export function QuickBooksFlow() {
           </>
         )}
 
-        {/* ---- History ---- */}
-        {!preview && (batches || []).length > 0 && (
-          <SurfaceCard padded={false}>
-            <div className="border-b border-gray-100 px-5 py-3.5 text-[14px] font-semibold text-gray-900">Previous imports</div>
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead>File</TableHead>
-                    <TableHead>Entity</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Rows</TableHead>
-                    <TableHead className="text-right">Entries</TableHead>
-                    <TableHead className="text-right">Quarantined</TableHead>
-                    <TableHead>When</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(batches || []).map((b) => (
-                    <TableRow key={b.id}>
-                      <TableCell className="text-[13px]">{b.filename || '—'}</TableCell>
-                      <TableCell className="text-[12px] text-gray-500">
-                        {entityLabel(((entities || []) as any[]).find((e) => e.id === b.entityId)?.name || String(b.entityId))}
-                      </TableCell>
-                      <TableCell className="text-[12px]">{b.status}</TableCell>
-                      <TableCell className="text-right font-mono text-[12px]">{b.rowCount}</TableCell>
-                      <TableCell className="text-right font-mono text-[12px]">{b.entryCount}</TableCell>
-                      <TableCell className={`text-right font-mono text-[12px] ${b.quarantineCount ? 'text-amber-700' : ''}`}>{b.quarantineCount}</TableCell>
-                      <TableCell className="text-[12px] text-gray-500">{b.createdAt}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          </SurfaceCard>
-        )}
+        {/* History moved to the Import hub (2026-12-10), where it covers
+            batches from both importers and carries the Undo action. */}
       </>
   );
 }

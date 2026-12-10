@@ -265,6 +265,9 @@ const RULES: Rule[] = [
   R("GET", /^\/api\/import-batches(\/\d+)?$/, "read"),
   R("POST", /^\/api\/import-batches\/\d+\/post$/, "post"),
   R("POST", /^\/api\/import-batches\/\d+\/discard$/, "import"),
+  // Undoing an import DELETES posted journal entries, so it needs `post`,
+  // not the lighter `import` that staging a file takes.
+  R("POST", /^\/api\/import-batches\/\d+\/undo$/, "post"),
 
   // --- Bank reconciliation & period locking (Phase 1.5) ---
   // Stated explicitly as of 2026-10-12 rather than left to the catch-all:

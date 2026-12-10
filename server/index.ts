@@ -2361,9 +2361,22 @@ app.post("/api/journal-entries/bulk", (req, res) => {
   }
 
   // --- post them, one transaction for the whole file --------------------
+  //
+  // Every entry is stamped with an import_batches row (2026-12-10) so the
+  // file can be undone as a unit later. Without it an imported entry is
+  // indistinguishable from a hand-typed one and "undo that import" has
+  // nothing to work from — which is exactly the hole this closes.
   const created: { entryNumber: string; entityId: number }[] = [];
+  let batchId: number | null = null;
   try {
     db.transaction(() => {
+      const batchEntity = validated[0]?.prepared.entityIds[0] ?? defaultEntityId;
+      if (batchEntity) {
+        batchId = Number(db.prepare(
+          `INSERT INTO import_batches (source, filename, entityId, status, fileHash, payloadJson, rowCount, entryCount, quarantineCount, createdByUserId, postedAt)
+           VALUES ('Spreadsheet', ?, ?, 'POSTED', '', '', ?, 0, 0, ?, CURRENT_TIMESTAMP)`,
+        ).run(String(body.filename || '').slice(0, 200), batchEntity, totalRows, authOf(req).user?.id ?? null).lastInsertRowid);
+      }
       for (const { prepared } of validated) {
         const { transactionDate, reference, description, period, prepared: lines, entityIds } = prepared;
         const batchRef = reference || `Imported JE ${transactionDate}`;
@@ -2373,13 +2386,14 @@ app.post("/api/journal-entries/bulk", (req, res) => {
           const entryNumber = nextEntryNumber();
           const currencies = [...new Set(own.map((l) => l.currency))];
           const e = db.prepare(
-            `INSERT INTO journal_entries (entryNumber, entityId, brandId, transactionDate, postingDate, description, reference, status, source, accountingPeriod, appliedExchangeRate, exchangeRateSource)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'Draft', 'ManualJournal', ?, ?, ?)`,
+            `INSERT INTO journal_entries (entryNumber, entityId, brandId, transactionDate, postingDate, description, reference, status, source, accountingPeriod, appliedExchangeRate, exchangeRateSource, importBatchId)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'Draft', 'ManualJournal', ?, ?, ?, ?)`,
           ).run(
             entryNumber, entityId, brandId, transactionDate, todayIso(),
             description || batchRef, batchRef, period,
             currencies.length === 1 ? own[0].exchangeRate : 1,
             currencies.length === 1 ? own[0].rateSource : "per-line",
+            batchId,
           );
           const entryId = Number(e.lastInsertRowid);
           const insertLine = db.prepare(
@@ -2399,11 +2413,14 @@ app.post("/api/journal-entries/bulk", (req, res) => {
     return res.status(400).json({ error: `Import aborted, nothing was saved: ${err.message}`, totalRows, successCount: 0, failedCount: totalRows, entriesCreated: 0, errors, warnings });
   }
 
+  if (batchId) db.prepare("UPDATE import_batches SET entryCount = ? WHERE id = ?").run(created.length, batchId);
+
   res.json({
     totalRows,
     successCount: totalRows - errors.length,
     failedCount: errors.length,
     entriesCreated: created.length,
+    batchId,
     entryNumbers: created.map((c) => c.entryNumber),
     errors,
     warnings,
@@ -8425,6 +8442,81 @@ app.post("/api/import-batches/:id/discard", (req, res) => {
     res.json({ batchId: batch.id, status: "DISCARDED", deletedDrafts: run() });
   } catch (err: any) {
     res.status(hasHttpStatus(err) ? err.status : 500).json({ error: err?.message || "Could not discard this batch" });
+  }
+});
+
+/**
+ * Undoes a whole import: removes every journal entry the batch created,
+ * posted ones included, and marks the batch DISCARDED (2026-12-10).
+ *
+ * This is the counterpart of /discard, which only ever removed Drafts and
+ * refuses a POSTED batch outright. Importing a file to see what the
+ * reports look like is a normal thing to do, and it needs a way back that
+ * does not involve deleting entries one at a time.
+ *
+ * It is a DELETE, not a reversal, for the same reason the manual-JV delete
+ * is: an import is working data its author just created, not filed
+ * history. The same caveat applies — once it is gone there is no record
+ * the entries existed, and this system has no audit log.
+ *
+ * Refused when anything has been built on top of the batch's lines (a
+ * completed reconciliation), or when any of its entries sits in a locked
+ * period. Journal lines are immutable while their entry is Posted, so the
+ * entries are flipped to Draft inside the transaction first — the same
+ * sequencing the bank-feed undo and the manual-JV delete use.
+ */
+app.post("/api/import-batches/:id/undo", (req, res) => {
+  try {
+    const batch = db.prepare("SELECT * FROM import_batches WHERE id = ?").get(req.params.id) as any;
+    if (!batch) return res.status(404).json({ error: "Import batch not found" });
+    assertEntityAccess(req, batch.entityId, "this import's entity");
+
+    const entries = db
+      .prepare("SELECT id, entryNumber, entityId, transactionDate, status FROM journal_entries WHERE importBatchId = ?")
+      .all(batch.id) as any[];
+    if (entries.length === 0) {
+      return res.status(400).json({ error: `Import ${batch.id} has no entries left to undo${batch.status === "DISCARDED" ? " — it was already undone" : ""}.` });
+    }
+
+    // Anything downstream of these lines means the import is no longer just
+    // the author's own working data.
+    const ids = entries.map((e) => e.id);
+    const placeholders = ids.map(() => "?").join(",");
+    const reconciled = (db.prepare(
+      `SELECT COUNT(*) n FROM reconciliation_matches rm
+       JOIN journal_lines jl ON jl.id = rm.journalLineId
+       WHERE jl.journalEntryId IN (${placeholders})`,
+    ).get(...ids) as any).n;
+    if (reconciled > 0) {
+      return res.status(409).json({ error: `${reconciled} line(s) from this import are part of a completed reconciliation — undo that first.` });
+    }
+
+    for (const e of entries) {
+      assertEntityAccess(req, e.entityId, "an entity on this import");
+      assertPeriodNotLocked(e.entityId, e.transactionDate);
+    }
+
+    const run = db.transaction(() => {
+      // Posted lines are immutable; the entry has to leave Posted first.
+      db.prepare(`UPDATE journal_entries SET status = 'Draft' WHERE importBatchId = ? AND status = 'Posted'`).run(batch.id);
+      db.prepare(
+        `DELETE FROM journal_line_allocations WHERE journalLineId IN
+           (SELECT id FROM journal_lines WHERE journalEntryId IN (${placeholders}))`,
+      ).run(...ids);
+      db.prepare(`DELETE FROM journal_lines WHERE journalEntryId IN (${placeholders})`).run(...ids);
+      db.prepare(`DELETE FROM journal_entries WHERE importBatchId = ?`).run(batch.id);
+      db.prepare("UPDATE import_batches SET status = 'DISCARDED' WHERE id = ?").run(batch.id);
+    });
+    run();
+
+    res.json({
+      batchId: batch.id,
+      status: "DISCARDED",
+      deletedEntries: entries.length,
+      entryNumbers: entries.slice(0, 10).map((e) => e.entryNumber),
+    });
+  } catch (err: any) {
+    res.status(hasHttpStatus(err) ? err.status : 500).json({ error: err?.message || "Could not undo this import" });
   }
 });
 

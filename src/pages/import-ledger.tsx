@@ -7,6 +7,7 @@ import { ArrowLeft, BookOpen, Building2, FileSpreadsheet, Landmark, Users } from
 import { IMPORT_TYPES, importTypeById, type ImportTypeId } from '@/lib/import-types';
 import { MappedImportFlow } from '@/components/import/mapped-import-flow';
 import { QuickBooksFlow } from '@/components/import/quickbooks-flow';
+import { ImportHistory } from '@/components/import/import-history';
 
 // The Import hub (2026-12-05) — what used to be the "Import Ledger" page.
 //
@@ -78,6 +79,11 @@ export default function ImportHub() {
             </div>
           </SurfaceCard>
         )}
+
+        {/* Recent imports live here, not inside one flow: a batch can come
+            from either importer, and undoing the file you just loaded
+            shouldn't depend on remembering which one you used. */}
+        {!def && <ImportHistory />}
 
         {/* ---- Journal entries: which shape of file? ---- */}
         {def?.id === 'journal-entries' && journalMode === 'choose' && (
