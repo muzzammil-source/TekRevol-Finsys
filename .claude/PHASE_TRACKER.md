@@ -5186,3 +5186,34 @@ Test data removed; ledger back to 0 entities / accounts / entries.
 entries carry no `importBatchId`, so there is no batch to undo — they have
 to be identified by `createdAt` and removed directly. Imports from here on
 are undoable.
+
+---
+
+## 2026-12-10 (later) — scripts/delete-entry-cluster.mjs
+
+For imports that ran **before** `importBatchId` was stamped, so
+`/api/import-batches/:id/undo` has no batch to work from. Production had
+387 `ManualJournal` entries created in the minute `2026-12-08 01:23`, all
+with `importBatchId IS NULL`.
+
+Scoped three ways, so it cannot reach a hand-typed entry: `createdAt LIKE
+'<prefix>%'` **and** `source = ManualJournal` **and** `importBatchId IS
+NULL`. Dry run unless `--confirm`; verified online backup before any
+write; one transaction; `foreign_key_check` + `integrity_check` after.
+
+**Refuses** rather than breaks on: a line in a completed reconciliation, a
+payment record, a locked period, and — the one worth naming —
+**`bank_transactions` pointing at a matched entry**. That column is *not*
+a foreign key, so `PRAGMA foreign_key_check` would never catch it and the
+feed would be left holding a dead id. Found while mapping the schema for
+this script.
+
+**Verified** on a 390-entry fixture: 387 in the target minute plus three
+hand-typed controls, two of them deliberately one second outside the
+window (`01:22:59`, `01:24:00`). All 387 went, **all three survived**,
+trial balance fell 3900 → 30, no orphan lines or allocations, no dangling
+feed references, FK and integrity clean. A second fixture with a bank
+transaction pointing at a matched entry was **refused with exit code 1**
+and nothing changed.
+
+`pnpm run typecheck` clean, 25/25 tests pass.
