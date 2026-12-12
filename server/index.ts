@@ -2287,12 +2287,6 @@ app.post("/api/journal-entries/bulk", (req, res) => {
   // --- resolve the human-readable columns to ids ------------------------
   // A spreadsheet names an account "5010" or "Bank Fees", not an id. The
   // same goes for entities and contacts.
-  const accountByKey = new Map<string, number>();
-  for (const a of db.prepare("SELECT id, code, name FROM accounts WHERE isActive = 1").all() as any[]) {
-    accountByKey.set(String(a.code).toLowerCase(), a.id);
-    accountByKey.set(String(a.name).toLowerCase(), a.id);
-    accountByKey.set(`${a.code} ${a.name}`.toLowerCase(), a.id);
-  }
   const entityByKey = new Map<string, number>();
   for (const e of db.prepare("SELECT id, name FROM entities").all() as any[]) {
     entityByKey.set(String(e.id), e.id);
@@ -2309,20 +2303,23 @@ app.post("/api/journal-entries/bulk", (req, res) => {
     const lines: any[] = [];
     let bad = false;
     for (const l of g.lines) {
-      const accountId = /^\d+$/.test(l.accountId) && db.prepare("SELECT id FROM accounts WHERE id = ?").get(Number(l.accountId))
-        ? Number(l.accountId)
-        : accountByKey.get(String(l.accountId).toLowerCase());
-      if (!accountId) {
-        errors.push({ row: l._row, reason: `Account "${l.accountId}" not found in the chart of accounts` });
-        bad = true;
-        continue;
-      }
       const entityId = l.entityId ? entityByKey.get(String(l.entityId).toLowerCase()) ?? entityByKey.get(String(l.entityId)) : defaultEntityId;
       if (!entityId) {
         errors.push({ row: l._row, reason: l.entityId ? `Entity "${l.entityId}" not found` : "Entity is required — map an Entity column or pick one for the file" });
         bad = true;
         continue;
       }
+      // Resolved against the line's own entity, so "Due From Affiliates —
+      // FZCO" picks that entity's head rather than whichever one happened
+      // to be last in a name-keyed map. A "Parent:Sub" path lands on the
+      // sub-account, never the parent.
+      const resolved = resolveAccountRef(String(l.accountId), entityId);
+      if (!resolved.ok) {
+        errors.push({ row: l._row, reason: `Account "${l.accountId}" ${resolved.reason}` });
+        bad = true;
+        continue;
+      }
+      const accountId = resolved.accountId;
       let contactId: number | undefined;
       if (l.contactId) {
         const hit = /^\d+$/.test(l.contactId) ? Number(l.contactId) : contactByKey.get(String(l.contactId).toLowerCase());
@@ -2448,6 +2445,75 @@ app.get("/api/journal-entries/:id", (req, res) => {
     .all(id);
   res.json(entry);
 });
+
+// ---- Resolving an account named in an imported file (2026-12-13) ------
+//
+// A file names an account the way a human wrote it: a code, a name, or —
+// for a sub-account — QuickBooks' "Parent:Child" path. Resolution has to
+// land on the EXACT account, never on its parent, or imported activity
+// would roll up a level and the sub-account would look empty.
+//
+// It also has to refuse rather than guess. The old map keyed accounts by
+// lowercased name and let the last one win, so with several
+// "Due From Affiliates — FZCO" heads across entities an import silently
+// picked one. Now an ambiguous name is an error naming the candidates.
+type AccountRefResolution =
+  | { ok: true; accountId: number }
+  | { ok: false; reason: string };
+
+function resolveAccountRef(ref: string, entityId: number | null): AccountRefResolution {
+  const raw = String(ref ?? "").trim();
+  if (!raw) return { ok: false, reason: "no account given" };
+
+  const all = db.prepare("SELECT id, code, name, parentId, entityId, isActive FROM accounts").all() as any[];
+  const usable = all.filter((a) => a.isActive !== 0);
+  // An entity's own account beats a Shared one of the same name; an
+  // account belonging to a DIFFERENT entity is not a candidate at all.
+  const inScope = usable.filter((a) => a.entityId == null || entityId == null || Number(a.entityId) === Number(entityId));
+  const prefer = (candidates: any[]): AccountRefResolution => {
+    if (candidates.length === 0) return { ok: false, reason: "not found" };
+    if (candidates.length === 1) return { ok: true, accountId: candidates[0].id };
+    const own = candidates.filter((a) => a.entityId != null);
+    if (own.length === 1) return { ok: true, accountId: own[0].id };
+    const names = candidates.slice(0, 4).map((a) => `${a.code} ${a.name}`).join(", ");
+    return { ok: false, reason: `matches ${candidates.length} accounts (${names}${candidates.length > 4 ? ", …" : ""}) — use the account code, or "Parent:Sub"` };
+  };
+
+  // 1. a bare id
+  if (/^\d+$/.test(raw)) {
+    const byId = inScope.find((a) => String(a.id) === raw);
+    if (byId) return { ok: true, accountId: byId.id };
+  }
+  // 2. an exact code — the unambiguous way to name an account
+  const byCode = inScope.filter((a) => String(a.code).toLowerCase() === raw.toLowerCase());
+  if (byCode.length) return prefer(byCode);
+
+  // 3. a "Parent:Child" path, which is how QuickBooks writes sub-accounts.
+  //    Walk the segments so the LAST one resolves under the one before it.
+  if (raw.includes(":")) {
+    const segments = raw.split(":").map((p) => p.trim()).filter(Boolean);
+    let parentId: number | null = null;
+    let current: any = null;
+    for (const [i, seg] of segments.entries()) {
+      const matches = inScope.filter((a) =>
+        (String(a.name).toLowerCase() === seg.toLowerCase() || String(a.code).toLowerCase() === seg.toLowerCase())
+        && (i === 0 ? true : Number(a.parentId) === Number(parentId)));
+      const picked = prefer(matches);
+      if (!picked.ok) return { ok: false, reason: `"${seg}" in "${raw}" ${picked.reason}` };
+      current = inScope.find((a) => a.id === picked.accountId);
+      parentId = picked.accountId;
+    }
+    return current ? { ok: true, accountId: current.id } : { ok: false, reason: "not found" };
+  }
+
+  // 4. exact name, then "code name"
+  const byName = inScope.filter((a) => String(a.name).toLowerCase() === raw.toLowerCase());
+  if (byName.length) return prefer(byName);
+  const byCodeName = inScope.filter((a) => `${a.code} ${a.name}`.toLowerCase() === raw.toLowerCase());
+  if (byCodeName.length) return prefer(byCodeName);
+
+  return { ok: false, reason: "not found in the chart of accounts" };
+}
 
 // Editing and deleting MANUAL journal entries (2026-11-18).
 //
@@ -5338,6 +5404,96 @@ function monthEndDate(periodMonth: string): string {
 // `entityIds` (2026-09-17): when given, only entries booked in those entities
 // count — so a Shared account's balance shown to an entity-restricted user
 // never includes other entities' postings. null/undefined = all entities.
+// ---- Account hierarchy (2026-12-13) ----------------------------------
+//
+// accounts.parentId has existed since 2026-09-16 and the Chart of Accounts
+// screen renders it as a tree, but reporting ignored it: a parent showed
+// only what was posted to the parent itself, so a chart that puts the real
+// activity on sub-accounts read as a page of empty parents.
+//
+// These helpers are the one place the hierarchy is walked. Reports keep
+// their OWN per-account figures exactly as they were — totals and the
+// balance identity depend on them — and gain `rollup*` fields alongside,
+// plus `summaryOnly` rows for parents that carry no posting of their own
+// but have descendants that do. A summaryOnly row's own amounts are zero,
+// so section totals that sum own amounts are unaffected and nothing is
+// double counted.
+type AccountTreeIndex = {
+  allIds: number[];
+  parentOf: Map<number, number | null>;
+  /** id -> every descendant id, excluding itself. */
+  descendantsOf: Map<number, number[]>;
+  hasChildren: (id: number) => boolean;
+  meta: Map<number, { code: string; name: string; type: string; subType: string; category: string; entityId: number | null }>;
+};
+
+function accountTreeIndex(): AccountTreeIndex {
+  const rows = db.prepare("SELECT id, parentId, code, name, type, COALESCE(subType,'') subType, COALESCE(category,'') category, entityId FROM accounts").all() as any[];
+  const parentOf = new Map<number, number | null>();
+  const childrenOf = new Map<number, number[]>();
+  const meta = new Map<number, { code: string; name: string; type: string; subType: string; category: string; entityId: number | null }>();
+  for (const r of rows) {
+    parentOf.set(r.id, r.parentId ?? null);
+    meta.set(r.id, { code: r.code, name: r.name, type: r.type, subType: r.subType, category: r.category, entityId: r.entityId ?? null });
+    if (r.parentId != null) {
+      if (!childrenOf.has(r.parentId)) childrenOf.set(r.parentId, []);
+      childrenOf.get(r.parentId)!.push(r.id);
+    }
+  }
+  // Depth-first with a seen-set: validateParentAssignment already refuses
+  // cycles, but a database edited by hand should not hang a report.
+  const descendantsOf = new Map<number, number[]>();
+  const collect = (id: number): number[] => {
+    const cached = descendantsOf.get(id);
+    if (cached) return cached;
+    const out: number[] = [];
+    const seen = new Set<number>([id]);
+    const stack = [...(childrenOf.get(id) ?? [])];
+    while (stack.length) {
+      const next = stack.pop()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      out.push(next);
+      stack.push(...(childrenOf.get(next) ?? []));
+    }
+    descendantsOf.set(id, out);
+    return out;
+  };
+  for (const r of rows) collect(r.id);
+  return {
+    allIds: rows.map((r) => r.id),
+    parentOf,
+    descendantsOf,
+    hasChildren: (id) => (childrenOf.get(id)?.length ?? 0) > 0,
+    meta,
+  };
+}
+
+/** own value per account -> own + every descendant's value. */
+function rollupByAccount(index: AccountTreeIndex, own: Map<number, number>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const id of index.allIds) {
+    let total = own.get(id) ?? 0;
+    for (const d of index.descendantsOf.get(id) ?? []) total += own.get(d) ?? 0;
+    out.set(id, total);
+  }
+  return out;
+}
+
+/**
+ * Ancestors that carry no own figure but whose descendants do, so a parent
+ * never disappears from a statement just because the postings sit one
+ * level down. Returned ids are in no particular order; callers sort.
+ */
+function summaryOnlyAncestors(index: AccountTreeIndex, ownIds: Set<number>, rolled: Map<number, number>): number[] {
+  const out: number[] = [];
+  for (const id of index.allIds) {
+    if (ownIds.has(id)) continue;
+    if (Math.abs(rolled.get(id) ?? 0) > 0.0000001) out.push(id);
+  }
+  return out;
+}
+
 function computeGlAccountBalance(accountId: number, asOfDateInclusive: string, entityIds?: number[] | null): number {
   const entityClause = entityIds ? ` AND je.entityId IN (${entityIds.map(() => "?").join(",") || "NULL"})` : "";
   const row = db
@@ -5852,10 +6008,20 @@ function computeNetIncomeUsd(entityId: number | undefined, brandId: number | und
 // several months where the rate moved would otherwise silently misstate
 // every month except the last. rateFound is false if any line's month (or
 // any earlier month) never had a rate configured for that currency.
+type DisplayAccountRow = {
+  accountId: number; code: string; name: string; category: string;
+  usdAmount: number; amount: number;
+  /** Own + every descendant (2026-12-13). Own figures above are untouched. */
+  rollupUsdAmount: number; rollupAmount: number;
+  parentId: number | null; hasChildren: boolean;
+  /** No posting of its own; present so a parent isn't missing from the statement. */
+  summaryOnly: boolean;
+};
+
 function summarizeByAccountForDisplay(
   rows: LedgerLineRow[],
   displayCurrency: string,
-): { accounts: { accountId: number; code: string; name: string; category: string; usdAmount: number; amount: number }[]; rateFound: boolean } {
+): { accounts: DisplayAccountRow[]; rateFound: boolean } {
   // accountId is carried so statements can drill down (e.g. AR/AP → sub-ledger).
   const byAccount = new Map<number, { accountId: number; code: string; name: string; category: string; usdAmount: number; amount: number }>();
   let rateFound = true;
@@ -5873,7 +6039,38 @@ function summarizeByAccountForDisplay(
       byAccount.set(r.accountId, { accountId: r.accountId, code: r.code, name: r.accountName, category: r.category, usdAmount: signedUsd, amount: converted.amount });
     }
   }
-  return { accounts: [...byAccount.values()].sort((a, b) => a.code.localeCompare(b.code)), rateFound };
+  // Parent roll-ups. Section totals sum the OWN amounts, and a summaryOnly
+  // row's own amounts are zero, so adding these cannot double count.
+  const index = accountTreeIndex();
+  const ownUsd = new Map<number, number>();
+  const ownDisp = new Map<number, number>();
+  for (const a of byAccount.values()) {
+    ownUsd.set(a.accountId, a.usdAmount);
+    ownDisp.set(a.accountId, a.amount);
+  }
+  const rolledUsd = rollupByAccount(index, ownUsd);
+  const rolledDisp = rollupByAccount(index, ownDisp);
+  const accounts: DisplayAccountRow[] = [...byAccount.values()].map((a) => ({
+    ...a,
+    rollupUsdAmount: rolledUsd.get(a.accountId) ?? a.usdAmount,
+    rollupAmount: rolledDisp.get(a.accountId) ?? a.amount,
+    parentId: index.parentOf.get(a.accountId) ?? null,
+    hasChildren: index.hasChildren(a.accountId),
+    summaryOnly: false,
+  }));
+  for (const id of summaryOnlyAncestors(index, new Set(byAccount.keys()), rolledUsd)) {
+    const m = index.meta.get(id)!;
+    accounts.push({
+      accountId: id, code: m.code, name: m.name, category: m.category,
+      usdAmount: 0, amount: 0,
+      rollupUsdAmount: rolledUsd.get(id) ?? 0,
+      rollupAmount: rolledDisp.get(id) ?? 0,
+      parentId: index.parentOf.get(id) ?? null,
+      hasChildren: true,
+      summaryOnly: true,
+    });
+  }
+  return { accounts: accounts.sort((a, b) => a.code.localeCompare(b.code)), rateFound };
 }
 
 function computeNetIncomeForDisplay(
@@ -5965,9 +6162,22 @@ app.get("/api/reports/balance-sheet", (req, res) => {
   // would surface here rather than being silently hidden.
   let eliminations: { intercompanyAssetsUsd: number; intercompanyLiabilitiesUsd: number; netUsd: number; intercompanyAssets: number; intercompanyLiabilities: number; net: number } | null = null;
   if (!entId) {
-    const icClearingCodes = new Set(
-      (db.prepare("SELECT code FROM accounts WHERE subType = 'Intercompany Clearing'").all() as { code: string }[]).map((r) => r.code),
-    );
+    // Sub-accounts of a clearing head are clearing accounts too, even when
+    // the child's own subType was left blank (2026-12-13) — otherwise a
+    // chart that puts the real intercompany activity one level down would
+    // silently drop out of the elimination.
+    const icIndex = accountTreeIndex();
+    const icHeadIds = (db.prepare("SELECT id FROM accounts WHERE subType = 'Intercompany Clearing'").all() as { id: number }[]).map((r) => r.id);
+    const icIds = new Set<number>();
+    for (const id of icHeadIds) {
+      icIds.add(id);
+      for (const d of icIndex.descendantsOf.get(id) ?? []) icIds.add(d);
+    }
+    const icClearingCodes = new Set<string>();
+    for (const id of icIds) {
+      const m = icIndex.meta.get(id);
+      if (m) icClearingCodes.add(m.code);
+    }
     const icAssetRows = assetRows.filter((a) => icClearingCodes.has(a.code));
     const icLiabilityRows = liabilityRows.filter((a) => icClearingCodes.has(a.code));
     const intercompanyAssetsUsd = icAssetRows.reduce((s, a) => s + a.usdAmount, 0);
@@ -6103,8 +6313,46 @@ app.get("/api/reports/trial-balance", (req, res) => {
     // balance.
     .filter((r) => r.debit > 0.0000001 || r.credit > 0.0000001);
 
-  const totalDebit = accounts.reduce((s, a) => s + a.debit, 0);
-  const totalCredit = accounts.reduce((s, a) => s + a.credit, 0);
+  // Parent roll-ups (2026-12-13). `debit`/`credit` stay the account's OWN
+  // balance; `rollupDebit`/`rollupCredit` add every descendant. Totals and
+  // the balanced check below still sum the OWN columns, so a parent and
+  // its children are never counted twice.
+  const tbIndex = accountTreeIndex();
+  const ownNet = new Map<number, number>();
+  for (const a of accounts) ownNet.set(a.accountId, (a.debit || 0) - (a.credit || 0));
+  const rolledNet = rollupByAccount(tbIndex, ownNet);
+  const ownIds = new Set(accounts.map((a) => a.accountId));
+  const withRollups = accounts.map((a) => {
+    const net = rolledNet.get(a.accountId) ?? 0;
+    return {
+      ...a,
+      parentId: tbIndex.parentOf.get(a.accountId) ?? null,
+      hasChildren: tbIndex.hasChildren(a.accountId),
+      summaryOnly: false,
+      rollupDebit: net > 0 ? net : 0,
+      rollupCredit: net < 0 ? -net : 0,
+    };
+  });
+  // A parent with no posting of its own still belongs on the statement
+  // when its children carry one. Its own columns are zero, so it adds
+  // nothing to the totals.
+  for (const id of summaryOnlyAncestors(tbIndex, ownIds, rolledNet)) {
+    const m = tbIndex.meta.get(id)!;
+    const net = rolledNet.get(id) ?? 0;
+    withRollups.push({
+      accountId: id, code: m.code, name: m.name, type: m.type, subType: m.subType, category: m.category,
+      totalDebit: 0, totalCredit: 0, debit: 0, credit: 0,
+      parentId: tbIndex.parentOf.get(id) ?? null,
+      hasChildren: true,
+      summaryOnly: true,
+      rollupDebit: net > 0 ? net : 0,
+      rollupCredit: net < 0 ? -net : 0,
+    } as (typeof withRollups)[number]);
+  }
+  withRollups.sort((a, b) => String(a.code).localeCompare(String(b.code)));
+
+  const totalDebit = withRollups.reduce((s, a) => s + a.debit, 0);
+  const totalCredit = withRollups.reduce((s, a) => s + a.credit, 0);
   const variance = Number((totalDebit - totalCredit).toFixed(6));
 
   res.json({
@@ -6112,7 +6360,7 @@ app.get("/api/reports/trial-balance", (req, res) => {
     startDate: startDate || null,
     endDate: asOf,
     currency: "USD",
-    accounts,
+    accounts: withRollups,
     totals: { debit: totalDebit, credit: totalCredit },
     verification: { balanced: Math.abs(variance) < 0.005, variance },
   });
@@ -8086,15 +8334,29 @@ app.get("/api/reports/intercompany-balances", (req, res) => {
   const asOf = (req.query as any).asOfDate || todayIso();
   const entities = db.prepare("SELECT id, name, functionalCurrency FROM entities ORDER BY lower(name)").all() as any[];
 
+  // Sub-accounts count as part of their clearing head (2026-12-13): a
+  // child inherits the head's counterparty when its own is blank, so a
+  // chart that posts intercompany activity one level down still pairs up
+  // and still eliminates. Depth-capped like the Chart of Accounts' own
+  // recursive walk, so a hand-edited cycle can't hang the report.
   const rows = db.prepare(`
-    SELECT a.entityId AS ownerEntityId, a.counterpartyEntityId, a.id AS accountId, a.code, a.name, a.type,
+    WITH RECURSIVE ic(id, counterpartyEntityId, lvl) AS (
+      SELECT id, counterpartyEntityId, 0 FROM accounts
+       WHERE subType = 'Intercompany Clearing' AND counterpartyEntityId IS NOT NULL
+      UNION ALL
+      SELECT a.id, COALESCE(a.counterpartyEntityId, ic.counterpartyEntityId), ic.lvl + 1
+        FROM accounts a JOIN ic ON a.parentId = ic.id
+       WHERE ic.lvl < 20
+    )
+    SELECT a.entityId AS ownerEntityId, ic.counterpartyEntityId, a.id AS accountId, a.code, a.name, a.type,
            COALESCE(SUM(jl.debit * COALESCE(jl.exchangeRate, 1)), 0)
              - COALESCE(SUM(jl.credit * COALESCE(jl.exchangeRate, 1)), 0) AS netUSD
-    FROM accounts a
+    FROM ic
+    JOIN accounts a ON a.id = ic.id
     LEFT JOIN journal_lines jl ON jl.accountId = a.id
     LEFT JOIN journal_entries je ON je.id = jl.journalEntryId
       AND je.status = 'Posted' AND je.transactionDate <= ?
-    WHERE a.subType = 'Intercompany Clearing' AND a.counterpartyEntityId IS NOT NULL
+    WHERE ic.counterpartyEntityId IS NOT NULL
     GROUP BY a.id
   `).all(asOf) as any[];
 
@@ -8199,6 +8461,13 @@ function importRowHashFor(entityId: number, e: { date: string; transactionType: 
 
 /** Case-insensitive match of an imported account name to an existing head. */
 function matchExistingAccount(name: string, entityId: number): any {
+  // QuickBooks writes a sub-account as "Parent:Child", so hand the whole
+  // string to the shared resolver first: it walks the path and lands on
+  // the child, which is the account the activity actually belongs to
+  // (2026-12-13). Falls back to the old flat name match so a chart
+  // without hierarchy behaves exactly as before.
+  const resolved = resolveAccountRef(name, entityId);
+  if (resolved.ok) return db.prepare("SELECT * FROM accounts WHERE id = ?").get(resolved.accountId);
   return db
     .prepare(
       `SELECT * FROM accounts
@@ -8321,9 +8590,30 @@ app.post("/api/imports/quickbooks/:id/commit", (req, res) => {
           throw new PostingError(400, `"${type}" is not a valid account type for "${a.name}"`);
         }
         const code = String(decision?.create?.code || "").trim();
+        // "Parent:Child" is QuickBooks' sub-account notation. Nest the new
+        // account under the existing parent and give it the LEAF name,
+        // rather than creating a flat account literally called
+        // "Parent:Child" beside the parent it belongs under (2026-12-13).
+        // If the parent can't be used (missing, wrong type, another
+        // entity's), fall back to exactly the old behaviour: the full
+        // string as a top-level name.
+        let newAccountName = String(a.name).trim();
+        let newAccountParentId: number | null = decision?.create?.parentId ? Number(decision.create.parentId) : null;
+        if (!newAccountParentId && newAccountName.includes(":")) {
+          const segments = newAccountName.split(":").map((x: string) => x.trim()).filter(Boolean);
+          const leaf = segments[segments.length - 1];
+          const parentPath = segments.slice(0, -1).join(":");
+          const parentHit = resolveAccountRef(parentPath, batch.entityId);
+          if (parentHit.ok && !validateParentAssignment(null, parentHit.accountId, type, batch.entityId)) {
+            newAccountParentId = parentHit.accountId;
+            newAccountName = leaf;
+          }
+        } else if (newAccountParentId && validateParentAssignment(null, newAccountParentId, type, batch.entityId)) {
+          newAccountParentId = null;
+        }
         const r = db
-          .prepare("INSERT INTO accounts (code, name, type, subType, category, entityId, currency, isActive) VALUES (?, ?, ?, ?, '', ?, ?, 1)")
-          .run(code, String(a.name).trim(), type, String(decision?.create?.subType || ""), batch.entityId, currency);
+          .prepare("INSERT INTO accounts (code, name, type, subType, category, entityId, currency, isActive, parentId) VALUES (?, ?, ?, ?, '', ?, ?, 1, ?)")
+          .run(code, newAccountName, type, String(decision?.create?.subType || ""), batch.entityId, currency, newAccountParentId);
         resolved.set(key, Number(r.lastInsertRowid));
         created.push({ id: Number(r.lastInsertRowid), name: a.name, type });
       }
