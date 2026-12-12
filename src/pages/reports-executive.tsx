@@ -222,6 +222,7 @@ export default function ReportsExecutive() {
           entityId={entityId ? Number(entityId) : undefined}
           entities={entitiesList}
           description="Bank-reported balance against the posted GL balance, per account"
+          showIcon={false}
         />
 
         {/* Cash movement (left) against what the P&L earned (right), side by

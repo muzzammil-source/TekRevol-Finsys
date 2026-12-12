@@ -55,11 +55,20 @@ export function BankSummaryCards({
   entities,
   title = 'Bank & Cash Accounts',
   description = 'What the bank reports against what the books say',
+  showIcon = true,
 }: {
   entityId?: number;
   entities?: { id: number; name: string }[];
   title?: string;
   description?: string;
+  /**
+   * The small bank glyph before each account name. On by default; the
+   * Dashboard turns it off (2026-12-13), where these cards sit among
+   * several other summary blocks and the repeated glyph reads as noise.
+   * Bank Reconciliation keeps it — there the cards are the subject of the
+   * page, not one block among many.
+   */
+  showIcon?: boolean;
 }) {
   const { data, isLoading } = useBankingCards(entityId ? { entityId } : undefined) as {
     data: { cards: BankCard[] } | undefined;
@@ -130,7 +139,7 @@ export function BankSummaryCards({
             >
               {/* Identity */}
               <div className="flex items-center gap-1.5">
-                <Landmark className="size-3 shrink-0 text-gray-400" />
+                {showIcon && <Landmark className="size-3 shrink-0 text-gray-400" />}
                 <span className="min-w-0 flex-1 truncate text-[12px] font-semibold leading-tight text-gray-900" title={card.name}>
                   {card.name}
                 </span>
