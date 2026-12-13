@@ -5518,6 +5518,44 @@ function summaryOnlyAncestors(
   return out;
 }
 
+/**
+ * Every intercompany clearing account, sub-accounts included.
+ *
+ * The clearing heads ("Due From Affiliates - X" / "Due To Affiliates - X")
+ * are created with subType 'Intercompany Clearing', which derives
+ * category 'Intercompany'. A sub-account a user adds under one of them gets
+ * whatever Sub-Type they picked from the dropdown -- 'Receivables' is the
+ * natural choice for a "Due from CA" child -- so it does NOT inherit the
+ * head's subType or category. Anything selecting clearing accounts by a
+ * flat category/subType test therefore misses exactly the sub-accounts the
+ * activity is posted to (2026-12-13).
+ *
+ * Membership is by position in the tree, not by the child's own labels. The
+ * heads are found by subType because that is what creates them; `category`
+ * is derived and can be edited, so it is the weaker signal.
+ *
+ * Returns the heads AND all their descendants. Pass entityId to keep an
+ * entity-scoped caller from reaching another company's books.
+ */
+function intercompanyClearingAccountIds(entityId?: number | null): Set<number> {
+  const index = accountTreeIndex();
+  const heads = db
+    .prepare("SELECT id FROM accounts WHERE subType = 'Intercompany Clearing' OR category = 'Intercompany'")
+    .all() as { id: number }[];
+  const ids = new Set<number>();
+  for (const h of heads) {
+    ids.add(h.id);
+    for (const d of index.descendantsOf.get(h.id) ?? []) ids.add(d);
+  }
+  if (entityId != null) {
+    for (const id of [...ids]) {
+      const m = index.meta.get(id);
+      if (!m || (m.entityId != null && m.entityId !== entityId)) ids.delete(id);
+    }
+  }
+  return ids;
+}
+
 function computeGlAccountBalance(accountId: number, asOfDateInclusive: string, entityIds?: number[] | null): number {
   const entityClause = entityIds ? ` AND je.entityId IN (${entityIds.map(() => "?").join(",") || "NULL"})` : "";
   const row = db
@@ -6192,12 +6230,7 @@ app.get("/api/reports/balance-sheet", (req, res) => {
     // chart that puts the real intercompany activity one level down would
     // silently drop out of the elimination.
     const icIndex = accountTreeIndex();
-    const icHeadIds = (db.prepare("SELECT id FROM accounts WHERE subType = 'Intercompany Clearing'").all() as { id: number }[]).map((r) => r.id);
-    const icIds = new Set<number>();
-    for (const id of icHeadIds) {
-      icIds.add(id);
-      for (const d of icIndex.descendantsOf.get(id) ?? []) icIds.add(d);
-    }
+    const icIds = intercompanyClearingAccountIds(null);
     const icClearingCodes = new Set<string>();
     for (const id of icIds) {
       const m = icIndex.meta.get(id);
@@ -7066,9 +7099,30 @@ app.get("/api/reports/executive", (req, res) => {
   // Scoped to the entity when one is selected (2026-09-17): clearing
   // accounts are entity-owned since the counterparty-specific rework, and an
   // entity-restricted user must not see other entities' positions.
-  const intercompanyAccounts = (entId
-    ? db.prepare("SELECT id, type FROM accounts WHERE category = 'Intercompany' AND isActive = 1 AND entityId = ?").all(entId)
-    : db.prepare("SELECT id, type FROM accounts WHERE category = 'Intercompany' AND isActive = 1").all()) as { id: number; type: string }[];
+  // Sub-accounts count. This read "WHERE category = 'Intercompany'", which
+  // only ever matched the clearing HEADS: a "Due from CA" child created
+  // under "Due From Affiliates" carries the Sub-Type its creator picked, so
+  // its derived category is e.g. 'Receivables' and it was skipped. The head
+  // itself was selected but computeGlAccountBalance returns an account's OWN
+  // balance, and the head has none when the postings sit on the child -- so
+  // the widget read $0 on both sides while a real receivable existed
+  // (2026-12-13). Summing own balances across the head AND its descendants
+  // counts each account exactly once, so nothing is double counted.
+  //
+  // Single-sided positions are deliberately NOT paired off here: receivables
+  // and payables are independent sums, so one entity's receivable shows even
+  // before the counterparty records its matching liability. That asymmetry
+  // is the point -- it is what makes an unrecorded other half visible.
+  const icIds = intercompanyClearingAccountIds(entId ? Number(entId) : null);
+  const intercompanyAccounts = (
+    icIds.size
+      ? (db
+          .prepare(
+            `SELECT id, type FROM accounts WHERE isActive = 1 AND id IN (${[...icIds].map(() => "?").join(",")})`,
+          )
+          .all(...icIds) as { id: number; type: string }[])
+      : []
+  ) as { id: number; type: string }[];
   const intercompanyReceivablesUsd = intercompanyAccounts.filter((a) => a.type === "Asset").reduce((s, a) => s + computeGlAccountBalance(a.id, asOf), 0);
   // Liability accounts are credit-normal, so their raw debit-credit balance
   // is negative when money is actually owed — flip sign for a positive
