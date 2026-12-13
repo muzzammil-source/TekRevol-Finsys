@@ -7538,7 +7538,26 @@ app.put("/api/accounts/:id", (req, res) => {
   const nextEntityId = entityId !== undefined ? normalizeEntityId(entityId) : existing.entityId;
   const nextDescription = descriptionRaw || existing.description;
   const nextIsActive = isActive !== undefined ? (isActive === false ? 0 : 1) : existing.isActive;
-  const category = deriveCategory(nextSubType, req.body.category !== undefined ? req.body.category : existing.category);
+  // Changing Sub-Type in the Edit form has to move `category` with it.
+  // It did not, and the books were wrong because of it (2026-12-13): the
+  // Edit form sends no `category` field at all, so this fell back to the
+  // row's stored one, and deriveCategory lets an explicit category beat
+  // the subType. Switching an account's Sub-Type to COGS therefore kept
+  // whatever category it already had, and the P&L -- which splits on
+  // category, not subType -- went on reporting it under Operating
+  // Expenses with nothing in the UI to explain why.
+  //
+  // So a subType the caller actually CHANGED now re-derives the category,
+  // and the stored category is only trusted when the subType is untouched
+  // (the 2026-09-10 case this fallback was written for: a simplified form
+  // that omits subType entirely must not blank out a load-bearing
+  // category). An explicitly supplied category still wins, for the bulk
+  // importer and anything else that sets the two deliberately.
+  const subTypeChanged =
+    !!subTypeRaw && normalizeCategoryKey(subTypeRaw) !== normalizeCategoryKey(existing.subType || "");
+  const categoryHint =
+    req.body.category !== undefined ? req.body.category : subTypeChanged ? "" : existing.category;
+  const category = deriveCategory(nextSubType, categoryHint);
   const accountId = Number(req.params.id);
   const nextParentId = req.body.parentId !== undefined ? normalizeParentId(req.body.parentId) : existing.parentId;
 

@@ -12,6 +12,14 @@
  * "Cost of Sales" is still read as an operating cost today, which
  * overstates Gross Profit while leaving Net Operating Income correct.
  *
+ * It also finds the other half of the same problem: a category left STALE
+ * after its Sub-Type changed. The Edit Account form sends no category
+ * field, so until 2026-12-13 switching an account's Sub-Type to COGS left
+ * the old category in place and the P&L kept it under Operating Expenses.
+ * Sub-Type is the field the UI edits, so this treats a known subType as
+ * authoritative over a disagreeing stored category -- see
+ * proposedCategory() for why that is the opposite of the server's rule.
+ *
  * This script finds those rows. It is a REPORT by default and changes
  * nothing. Read the report, decide, then re-run with --confirm.
  *
@@ -136,6 +144,32 @@ function deriveCategory(subType, explicitCategory) {
   return canonicalCategory(subType) || "Uncategorized";
 }
 
+/**
+ * What an account's category SHOULD be, for audit purposes.
+ *
+ * This deliberately differs from the server's deriveCategory(): there, an
+ * explicitly supplied category wins over the subType, which is right for a
+ * caller setting both on purpose (the bulk importer). For an audit of rows
+ * already on disk it is exactly backwards, and the first version of this
+ * script was wrong because of it.
+ *
+ * Sub-Type is the field the Chart of Accounts UI actually edits; category
+ * is derived bookkeeping that the user never sees or sets. So a row whose
+ * subType maps to a known category and whose stored category disagrees is
+ * a STALE CATEGORY, and the subType is the truth. That is the whole class
+ * of bug this script exists to find -- an account with Sub-Type "COGS"
+ * sitting under Operating Expenses on the P&L. Deriving the proposal the
+ * server's way returns the stale category unchanged and reports nothing.
+ *
+ * Where the subType maps to nothing known, there is no better source, so
+ * the stored category is kept and merely canonicalised.
+ */
+function proposedCategory(subType, storedCategory) {
+  const fromSubType = SUBTYPE_TO_CATEGORY_BY_KEY[normalizeCategoryKey(subType)];
+  if (fromSubType) return fromSubType;
+  return canonicalCategory(storedCategory) || canonicalCategory(subType) || "Uncategorized";
+}
+
 // ---- args ----
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
@@ -201,7 +235,7 @@ function audit() {
 
   const changes = [];
   for (const r of rows) {
-    const proposed = deriveCategory(r.subType, r.category);
+    const proposed = proposedCategory(r.subType, r.category);
     if (proposed === r.category) continue;
     const toCogs = proposed === COGS_CATEGORY && r.category !== COGS_CATEGORY;
     const fromCogs = r.category === COGS_CATEGORY && proposed !== COGS_CATEGORY;
@@ -224,9 +258,13 @@ function report(changes, totalAccounts) {
       const scope = c.entityName ? c.entityName : "Shared";
       const flags = c.isActive ? "" : "  [INACTIVE]";
       console.log(`  ${String(c.code).padEnd(8)} ${String(c.name).slice(0, 34).padEnd(34)} ${scope.padEnd(14)}`);
+      const why = SUBTYPE_TO_CATEGORY_BY_KEY[normalizeCategoryKey(c.subType)]
+        ? "stale category (Sub-Type is authoritative)"
+        : "non-canonical spelling";
       console.log(
         `           subType=${JSON.stringify(c.subType)}  ${JSON.stringify(c.category)} -> ${JSON.stringify(c.proposed)}`,
       );
+      console.log(`           reason: ${why}`);
       console.log(`           posted: ${money(c.usd)}${flags}`);
     }
   };
