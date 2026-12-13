@@ -5469,6 +5469,13 @@ function accountTreeIndex(): AccountTreeIndex {
   };
 }
 
+/**
+ * Which accounts a report section covers, tested against the account's own
+ * row rather than against the postings — so a parent with no postings of
+ * its own is still placed in the right section.
+ */
+type AccountSectionFilter = (m: { type: string; subType: string; category: string }) => boolean;
+
 /** own value per account -> own + every descendant's value. */
 function rollupByAccount(index: AccountTreeIndex, own: Map<number, number>): Map<number, number> {
   const out = new Map<number, number>();
@@ -5485,11 +5492,28 @@ function rollupByAccount(index: AccountTreeIndex, own: Map<number, number>): Map
  * never disappears from a statement just because the postings sit one
  * level down. Returned ids are in no particular order; callers sort.
  */
-function summaryOnlyAncestors(index: AccountTreeIndex, ownIds: Set<number>, rolled: Map<number, number>): number[] {
+function summaryOnlyAncestors(
+  index: AccountTreeIndex,
+  ownIds: Set<number>,
+  rolled: Map<number, number>,
+  eligible?: AccountSectionFilter,
+): number[] {
   const out: number[] = [];
   for (const id of index.allIds) {
     if (ownIds.has(id)) continue;
-    if (Math.abs(rolled.get(id) ?? 0) > 0.0000001) out.push(id);
+    if (Math.abs(rolled.get(id) ?? 0) <= 0.0000001) continue;
+    // A parent only belongs in a section its own account belongs in.
+    // validateParentAssignment constrains parent and child to the same
+    // TYPE but not the same CATEGORY, so an Operating Expenses parent can
+    // legitimately hold a Cost of Goods Sold child. Without this test such
+    // a parent surfaced as a zero-amount summary row in BOTH the COGS and
+    // the Operating section — harmless to the totals, which sum own
+    // amounts, but it read as a duplicated line (2026-12-13).
+    if (eligible) {
+      const m = index.meta.get(id);
+      if (!m || !eligible(m)) continue;
+    }
+    out.push(id);
   }
   return out;
 }
@@ -6021,6 +6045,7 @@ type DisplayAccountRow = {
 function summarizeByAccountForDisplay(
   rows: LedgerLineRow[],
   displayCurrency: string,
+  section?: AccountSectionFilter,
 ): { accounts: DisplayAccountRow[]; rateFound: boolean } {
   // accountId is carried so statements can drill down (e.g. AR/AP → sub-ledger).
   const byAccount = new Map<number, { accountId: number; code: string; name: string; category: string; usdAmount: number; amount: number }>();
@@ -6058,7 +6083,7 @@ function summarizeByAccountForDisplay(
     hasChildren: index.hasChildren(a.accountId),
     summaryOnly: false,
   }));
-  for (const id of summaryOnlyAncestors(index, new Set(byAccount.keys()), rolledUsd)) {
+  for (const id of summaryOnlyAncestors(index, new Set(byAccount.keys()), rolledUsd, section)) {
     const m = index.meta.get(id)!;
     accounts.push({
       accountId: id, code: m.code, name: m.name, category: m.category,
@@ -6081,8 +6106,8 @@ function computeNetIncomeForDisplay(
   displayCurrency: string,
 ): { amount: number; rateFound: boolean } {
   const rows = queryPostedLines({ accountTypes: ["Revenue", "Expense"], entityId, brandId, startDate, endDate });
-  const revenue = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Revenue"), displayCurrency);
-  const expense = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense"), displayCurrency);
+  const revenue = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Revenue"), displayCurrency, (m) => m.type === "Revenue");
+  const expense = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense"), displayCurrency, (m) => m.type === "Expense");
   const revTotal = revenue.accounts.reduce((s, a) => s + a.amount, 0);
   const expTotal = expense.accounts.reduce((s, a) => s + a.amount, 0);
   return { amount: revTotal - expTotal, rateFound: revenue.rateFound && expense.rateFound };
@@ -6106,13 +6131,13 @@ app.get("/api/reports/income-statement", (req, res) => {
   // display currency using the rate in effect for its OWN transaction
   // month (summarizeByAccountForDisplay), not one blanket rate for the
   // whole report period — see that function's comment for why.
-  const revenueSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Revenue"), displayCurrency);
+  const revenueSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Revenue"), displayCurrency, (m) => m.type === "Revenue");
   // COGS vs Operating Expenses split by category (see the migration note
   // above) — anything not explicitly "Cost of Goods Sold" is Operating,
   // so an uncategorized future expense account is never silently dropped
   // from the statement.
-  const cogsSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense" && r.category === "Cost of Goods Sold"), displayCurrency);
-  const opexSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense" && r.category !== "Cost of Goods Sold"), displayCurrency);
+  const cogsSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense" && r.category === COGS_CATEGORY), displayCurrency, (m) => m.type === "Expense" && m.category === COGS_CATEGORY);
+  const opexSummary = summarizeByAccountForDisplay(rows.filter((r) => r.type === "Expense" && r.category !== COGS_CATEGORY), displayCurrency, (m) => m.type === "Expense" && m.category !== COGS_CATEGORY);
 
   const totalGrossRevenue = revenueSummary.accounts.reduce((s, a) => s + a.amount, 0);
   const totalCogs = cogsSummary.accounts.reduce((s, a) => s + a.amount, 0);
@@ -6146,8 +6171,8 @@ app.get("/api/reports/balance-sheet", (req, res) => {
   const entId = entityId ? Number(entityId) : undefined;
 
   const assetLiabRows = queryPostedLines({ accountTypes: ["Asset", "Liability"], entityId: entId, endDate: asOfDate });
-  let assetSummary = summarizeByAccountForDisplay(assetLiabRows.filter((r) => r.type === "Asset"), displayCurrency);
-  let liabilitySummary = summarizeByAccountForDisplay(assetLiabRows.filter((r) => r.type === "Liability"), displayCurrency);
+  let assetSummary = summarizeByAccountForDisplay(assetLiabRows.filter((r) => r.type === "Asset"), displayCurrency, (m) => m.type === "Asset");
+  let liabilitySummary = summarizeByAccountForDisplay(assetLiabRows.filter((r) => r.type === "Liability"), displayCurrency, (m) => m.type === "Liability");
   let assetRows = assetSummary.accounts;
   let liabilityRows = liabilitySummary.accounts;
 
@@ -6197,7 +6222,7 @@ app.get("/api/reports/balance-sheet", (req, res) => {
     liabilityRows = liabilityRows.filter((a) => !icCodes.has(a.code));
   }
 
-  const equityDirectSummary = summarizeByAccountForDisplay(queryPostedLines({ accountTypes: ["Equity"], entityId: entId, endDate: asOfDate }), displayCurrency);
+  const equityDirectSummary = summarizeByAccountForDisplay(queryPostedLines({ accountTypes: ["Equity"], entityId: entId, endDate: asOfDate }), displayCurrency, (m) => m.type === "Equity");
   const equityDirectRows = equityDirectSummary.accounts;
   const ownersEquityUsd = equityDirectRows.reduce((s, a) => s + a.usdAmount, 0);
   const ownersEquity = equityDirectRows.reduce((s, a) => s + a.amount, 0);
@@ -6786,8 +6811,8 @@ app.get("/api/reports/brand-pnl", (req, res) => {
   const brands = brandRows.map((b) => {
     const accountTotals = queryManagementRangeTotals({ accountTypes: ["Revenue", "Expense"], brandId: b.id, startDate, endDate });
     const revenueTotalUsd = accountTotals.filter((a) => a.type === "Revenue").reduce((s, a) => s + a.usdAmount, 0);
-    const cogsTotalUsd = accountTotals.filter((a) => a.type === "Expense" && a.category === "Cost of Goods Sold").reduce((s, a) => s + a.usdAmount, 0);
-    const opexTotalUsd = accountTotals.filter((a) => a.type === "Expense" && a.category !== "Cost of Goods Sold").reduce((s, a) => s + a.usdAmount, 0);
+    const cogsTotalUsd = accountTotals.filter((a) => a.type === "Expense" && a.category === COGS_CATEGORY).reduce((s, a) => s + a.usdAmount, 0);
+    const opexTotalUsd = accountTotals.filter((a) => a.type === "Expense" && a.category !== COGS_CATEGORY).reduce((s, a) => s + a.usdAmount, 0);
     const grossProfitUsd = revenueTotalUsd - cogsTotalUsd;
     const netIncomeUsd = grossProfitUsd - opexTotalUsd;
     return {
@@ -7105,6 +7130,11 @@ app.get("/api/accounts", (req, res) => {
 // correctly. An explicit `category` in the request body still wins (kept
 // for the bulk-import route and any other caller that already sends one),
 // so this is additive, not a breaking change to that surface.
+// The exact category the P&L splits on. Named so the row filter and the
+// section filter in the income statement cannot drift apart, and so
+// canonicalCategory() below has one spelling to map every synonym onto.
+const COGS_CATEGORY = "Cost of Goods Sold";
+
 const SUBTYPE_TO_CATEGORY: Record<string, string> = {
   "Bank": "Cash & Equivalents",
   "Current Assets": "Cash & Equivalents",
@@ -7119,10 +7149,75 @@ const SUBTYPE_TO_CATEGORY: Record<string, string> = {
   "COGS": "Cost of Goods Sold",
   "Operating Expense": "Operating Expenses",
 };
+// `category` is load-bearing: the P&L splits COGS from Operating Expenses
+// by an exact match on "Cost of Goods Sold" (see the income-statement
+// route), and anything else falls through to Operating. That made the
+// column quietly unforgiving — a subType or category of "cogs",
+// "Cost of Sales" or "COGS " produced a category that was NOT the exact
+// string, so the account booked to Operating Expenses and overstated
+// Gross Profit, with nothing anywhere to flag it (2026-12-13).
+//
+// So every category now goes through canonicalCategory() on its way in:
+// case, surrounding space and repeated inner spaces stop mattering, and
+// the common synonyms for each canonical name map onto it. An unknown
+// value is still kept (tidied, not discarded) rather than forced into a
+// bucket it may not belong in.
+const normalizeCategoryKey = (raw: string): string => (raw || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+const CATEGORY_ALIASES: Record<string, string> = {
+  // The load-bearing one. Every spelling of it the books are likely to meet.
+  "cogs": "Cost of Goods Sold",
+  "cost of goods sold": "Cost of Goods Sold",
+  "cost of goods": "Cost of Goods Sold",
+  "costs of goods sold": "Cost of Goods Sold",
+  "cost of sales": "Cost of Goods Sold",
+  "cost of sale": "Cost of Goods Sold",
+  "cost of revenue": "Cost of Goods Sold",
+  "cost of services": "Cost of Goods Sold",
+  "direct costs": "Cost of Goods Sold",
+  "direct cost": "Cost of Goods Sold",
+  "cost of goods sold (cogs)": "Cost of Goods Sold",
+  // The rest, so a case or plural variant doesn't split one bucket in two.
+  "operating expenses": "Operating Expenses",
+  "operating expense": "Operating Expenses",
+  "opex": "Operating Expenses",
+  "overhead": "Operating Expenses",
+  "cash & equivalents": "Cash & Equivalents",
+  "cash and equivalents": "Cash & Equivalents",
+  "cash and cash equivalents": "Cash & Equivalents",
+  "fixed assets": "Fixed Assets",
+  "fixed asset": "Fixed Assets",
+  "receivables": "Receivables",
+  "accounts receivable": "Receivables",
+  "payables": "Payables",
+  "accounts payable": "Payables",
+  "intercompany": "Intercompany",
+  "equity": "Equity",
+  "sales revenue": "Sales Revenue",
+  "operating revenue": "Sales Revenue",
+  "other revenue": "Other Revenue",
+  "uncategorized": "Uncategorized",
+};
+
+/** Map any spelling of a category onto its canonical name. */
+function canonicalCategory(raw: string): string {
+  const key = normalizeCategoryKey(raw);
+  if (!key) return "";
+  return CATEGORY_ALIASES[key] || (raw || "").trim().replace(/\s+/g, " ");
+}
+
+// Same leniency for the subType -> category lookup, so "bank" and
+// " Operating Expense " resolve as readily as the exact UI values do.
+const SUBTYPE_TO_CATEGORY_BY_KEY: Record<string, string> = Object.fromEntries(
+  Object.entries(SUBTYPE_TO_CATEGORY).map(([k, v]) => [normalizeCategoryKey(k), v]),
+);
+
 function deriveCategory(subType: string, explicitCategory?: string): string {
-  if (explicitCategory) return explicitCategory;
-  const trimmed = (subType || "").trim();
-  return SUBTYPE_TO_CATEGORY[trimmed] || trimmed || "Uncategorized";
+  const explicit = canonicalCategory(explicitCategory || "");
+  if (explicit) return explicit;
+  const fromSubType = SUBTYPE_TO_CATEGORY_BY_KEY[normalizeCategoryKey(subType)];
+  if (fromSubType) return fromSubType;
+  return canonicalCategory(subType) || "Uncategorized";
 }
 
 // Robust field-name lookup (2026-09-11 "Account Code is required" bug fix):
@@ -8597,6 +8692,10 @@ app.post("/api/imports/quickbooks/:id/commit", (req, res) => {
         // If the parent can't be used (missing, wrong type, another
         // entity's), fall back to exactly the old behaviour: the full
         // string as a top-level name.
+        // This path used to write a literal empty category, which read as
+        // "not Cost of Goods Sold" and so sent every QuickBooks-imported
+        // cost to Operating Expenses. Derive it like every other write.
+        const newAccountSubType = String(decision?.create?.subType || "");
         let newAccountName = String(a.name).trim();
         let newAccountParentId: number | null = decision?.create?.parentId ? Number(decision.create.parentId) : null;
         if (!newAccountParentId && newAccountName.includes(":")) {
@@ -8612,8 +8711,8 @@ app.post("/api/imports/quickbooks/:id/commit", (req, res) => {
           newAccountParentId = null;
         }
         const r = db
-          .prepare("INSERT INTO accounts (code, name, type, subType, category, entityId, currency, isActive, parentId) VALUES (?, ?, ?, ?, '', ?, ?, 1, ?)")
-          .run(code, newAccountName, type, String(decision?.create?.subType || ""), batch.entityId, currency, newAccountParentId);
+          .prepare("INSERT INTO accounts (code, name, type, subType, category, entityId, currency, isActive, parentId) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)")
+          .run(code, newAccountName, type, newAccountSubType, deriveCategory(newAccountSubType), batch.entityId, currency, newAccountParentId);
         resolved.set(key, Number(r.lastInsertRowid));
         created.push({ id: Number(r.lastInsertRowid), name: a.name, type });
       }
