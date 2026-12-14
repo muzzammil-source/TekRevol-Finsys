@@ -97,6 +97,7 @@ const formSchema = z.object({
   entityId: z.string().min(1, "Select which entity this account belongs to"),
   parentId: z.string(),
   isActive: z.boolean(),
+  hideFromDashboard: z.boolean(),
 });
 
 function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts }: { open: boolean, onOpenChange: (open: boolean) => void, entryToEdit?: any, entities: any[], accounts: any[] }) {
@@ -127,11 +128,18 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
       entityId: initialEntityId,
       parentId: isEdit && entryToEdit.parentId ? String(entryToEdit.parentId) : NO_PARENT_SENTINEL,
       isActive: isEdit ? !!entryToEdit.isActive : true,
+      hideFromDashboard: isEdit ? !!entryToEdit.hideFromDashboard : false,
     }
   });
 
   const [customSubType, setCustomSubType] = useState(initialIsCustomSubType);
   const currentType = form.watch('type');
+  const currentSubType = form.watch('subType');
+  // Matches COA_BANK_HEAD_SQL on the server — the same accounts that get a
+  // Bank & Cash card are the ones where hiding one means anything.
+  const isCashOrBank =
+    currentType === 'Asset' &&
+    ['Bank', 'Cash and Cash Equivalents', 'Cash & Equivalents'].includes(currentSubType);
   const subtypeOptions = ACCOUNT_SUBTYPES[currentType] || [];
 
   // Re-filter Sub-Type options whenever Main Type changes; if the current
@@ -319,6 +327,27 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
                     <FormLabel className="font-medium">Active</FormLabel>
                     <p className="text-[11px] text-gray-500">
                       Untick to retire an account that has history. It stays in reports for past periods but is hidden from posting pickers.
+                    </p>
+                  </div>
+                </FormItem>
+              )} />
+            )}
+
+            {/* Bank & Cash cards are derived from the Chart of Accounts, so
+                this is the only place to say "don't draw this one". It hides
+                the Dashboard card ONLY: the account keeps its balance, still
+                counts toward Cash on Hand and Cash Runway, and still appears
+                on Bank Reconciliation so it can be reconciled. */}
+            {isCashOrBank && (
+              <FormField control={form.control} name="hideFromDashboard" render={({ field }) => (
+                <FormItem className="flex items-start gap-2 space-y-0 rounded-md border p-3">
+                  <FormControl>
+                    <Checkbox checked={field.value} onCheckedChange={(v) => field.onChange(!!v)} />
+                  </FormControl>
+                  <div>
+                    <FormLabel className="font-medium">Hide from Dashboard</FormLabel>
+                    <p className="text-[11px] text-gray-500">
+                      Leaves this account's card out of the Dashboard's Bank &amp; Cash Accounts section. Balances are unaffected — it still counts toward Cash on Hand and Cash Runway, and still appears on Bank Reconciliation.
                     </p>
                   </div>
                 </FormItem>

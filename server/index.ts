@@ -429,6 +429,15 @@ ensureColumn("accounts", "currency", "currency TEXT DEFAULT 'USD'");
 ensureColumn("accounts", "entityId", "entityId INTEGER DEFAULT NULL");
 ensureColumn("accounts", "isActive", "isActive INTEGER NOT NULL DEFAULT 1");
 
+// Dashboard card visibility (2026-12-13). Purely presentational: it hides
+// an account's card in the Dashboard's "Bank & Cash Accounts" section and
+// nothing else. Deliberately NOT isActive, which would also drop the
+// account out of Cash on Hand and so out of Cash Runway -- the figures
+// have to stay whole whether or not someone wants to look at the card.
+// Bank Reconciliation ignores this flag, so a hidden account can still be
+// reconciled.
+ensureColumn("accounts", "hideFromDashboard", "hideFromDashboard INTEGER NOT NULL DEFAULT 0");
+
 // Chart of Accounts expansion (2026-09-10): a configurable sub-type per
 // account (e.g. "Current Assets", "Accounts Payable", "COGS", "Operating
 // Expense", "Intercompany Clearing") on top of the 5 fundamental `type`
@@ -3027,6 +3036,11 @@ app.get("/api/banking/cards", (req, res) => {
       subType: h.subType,
       currency: localCurrency,
       entityId: h.entityId,
+      // Presentational only; the caller decides whether to honour it. The
+      // selector above is untouched, so every card is still computed and
+      // every balance still reported -- the Dashboard just skips drawing
+      // the ones flagged here.
+      hideFromDashboard: h.hideFromDashboard ? 1 : 0,
       bankAccountId: feed ? feed.id : null,
       connectionType: isPlaid ? "PLAID" : "MANUAL_UPLOAD",
       unpostedCount: feed ? (unpostedStmt.get(feed.id) as any).n : 0,
@@ -7548,9 +7562,9 @@ app.post("/api/accounts", (req, res) => {
     const code = suppliedCode || nextAccountCodeForType(type);
     const r = db
       .prepare(
-        "INSERT INTO accounts (code,category,name,type,description,subType,currency,entityId,isActive,parentId) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO accounts (code,category,name,type,description,subType,currency,entityId,isActive,parentId,hideFromDashboard) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
       )
-      .run(code, category, name, type, description || "", subType || "", "USD", entityId, isActive === false ? 0 : 1, parentId);
+      .run(code, category, name, type, description || "", subType || "", "USD", entityId, isActive === false ? 0 : 1, parentId, req.body.hideFromDashboard ? 1 : 0);
     res.json(
       db.prepare("SELECT * FROM accounts WHERE id=?").get(r.lastInsertRowid),
     );
@@ -7640,8 +7654,28 @@ app.put("/api/accounts/:id", (req, res) => {
 
   try {
     db.prepare(
-      "UPDATE accounts SET code=?,category=?,name=?,type=?,description=?,subType=?,entityId=?,isActive=?,parentId=? WHERE id=?",
-    ).run(code, category, name, type, nextDescription || "", nextSubType || "", nextEntityId, nextIsActive, nextParentId ?? null, accountId);
+      "UPDATE accounts SET code=?,category=?,name=?,type=?,description=?,subType=?,entityId=?,isActive=?,parentId=?,hideFromDashboard=? WHERE id=?",
+    ).run(
+      code,
+      category,
+      name,
+      type,
+      nextDescription || "",
+      nextSubType || "",
+      nextEntityId,
+      nextIsActive,
+      nextParentId ?? null,
+      // Omitted means "leave it alone", like subType/entityId above -- a form
+      // that doesn't ask about card visibility must not silently unhide a card.
+      req.body.hideFromDashboard !== undefined
+        ? req.body.hideFromDashboard
+          ? 1
+          : 0
+        : existing.hideFromDashboard
+          ? 1
+          : 0,
+      accountId,
+    );
     res.json(db.prepare("SELECT * FROM accounts WHERE id=?").get(req.params.id));
   } catch (err: any) {
     res.status(400).json({ error: err.message || "Failed to update account" });

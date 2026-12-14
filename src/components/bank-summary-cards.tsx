@@ -33,6 +33,7 @@ type BankCard = {
   localBalance: number;
   localRateFound: boolean;
   liveBalance: number | null;
+  hideFromDashboard?: number;
 };
 
 /** Compact money: no currency symbol repetition inside a 220px card. */
@@ -56,6 +57,7 @@ export function BankSummaryCards({
   title = 'Bank & Cash Accounts',
   description = 'What the bank reports against what the books say',
   showIcon = true,
+  surface = 'banking',
 }: {
   entityId?: number;
   entities?: { id: number; name: string }[];
@@ -69,6 +71,14 @@ export function BankSummaryCards({
    * page, not one block among many.
    */
   showIcon?: boolean;
+  /**
+   * Which screen these cards are on. On 'dashboard', accounts flagged
+   * "Hide from Dashboard" in the Chart of Accounts are not drawn
+   * (2026-12-13). Everywhere else every card shows, so a hidden account can
+   * still be reconciled. The flag is presentational: the account keeps its
+   * balance and still counts toward Cash on Hand and Cash Runway.
+   */
+  surface?: 'banking' | 'dashboard';
 }) {
   const { data, isLoading } = useBankingCards(entityId ? { entityId } : undefined) as {
     data: { cards: BankCard[] } | undefined;
@@ -83,7 +93,9 @@ export function BankSummaryCards({
     return map;
   }, [bankAccounts]);
 
-  const cards = (data?.cards || []).filter((c) => c.subType !== 'Intercompany Clearing');
+  const cards = (data?.cards || [])
+    .filter((c) => c.subType !== 'Intercompany Clearing')
+    .filter((c) => surface !== 'dashboard' || !c.hideFromDashboard);
   const entityName = (id: number | null) => {
     if (id == null) return 'Shared';
     const match = (entities || []).find((e) => e.id === id);
