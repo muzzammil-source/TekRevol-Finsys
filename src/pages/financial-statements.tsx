@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { entityLabel } from '@/lib/constants';
 import { CheckCircle2, ChevronRight, Download, Printer, XCircle } from 'lucide-react';
 import { SubledgerDialog, hasSubledger } from '@/components/subledger-dialogs';
+import { buildAccountTree, flattenVisible, flattenAll, type AccountNode } from '@/lib/account-tree';
 import { format } from 'date-fns';
 
 export type ReportKind = 'pnl' | 'balance-sheet' | 'cash-flow';
@@ -73,6 +74,93 @@ function StatementRow({ label, amount, currency, bold, indent, onDrill }: { labe
       <span className={`font-mono text-sm ${amount < 0 ? 'text-red-700' : ''}`}>{formatMoney(amount, currency)}</span>
     </div>
   );
+}
+
+// ── Account hierarchy (Balance Sheet) ──────────────────────────────────────
+// The tree arithmetic lives in @/lib/account-tree so it can be unit tested
+// without rendering (see src/lib/account-tree.test.ts); only the rendering
+// of it belongs here.
+
+function AccountTreeRows({ nodes, currency, onDrill }: {
+  nodes: AccountNode[];
+  currency: string;
+  onDrill: (a: { accountId: number; code: string; name: string }) => void;
+}) {
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const toggle = (id: number) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+
+  return (
+    <>
+      {flattenVisible(nodes, expanded).map((n) => {
+        const isParent = n.children.length > 0;
+        const isOpen = expanded.has(n.accountId);
+        // A parent reads as the combined total of itself and everything
+        // under it; a leaf reads as its own balance. They are the same
+        // number for an account with no sub-accounts.
+        const amount = isParent ? n.subtotal : n.amount;
+        const canDrill = hasSubledger(n.category) && !n.summaryOnly;
+        return (
+          <div
+            key={n.accountId}
+            className="flex items-center justify-between py-1.5"
+            data-bs-account={n.code}
+            data-bs-depth={n.depth}
+          >
+            <div className="flex min-w-0 items-center gap-1" style={{ paddingLeft: `${n.depth * 16}px` }}>
+              {/* The chevron slot is kept at a fixed width whether or not
+                  there is a chevron, so a standalone account's name lines
+                  up with the names of accounts that do have children. */}
+              {isParent ? (
+                <button
+                  type="button"
+                  onClick={() => toggle(n.accountId)}
+                  aria-expanded={isOpen}
+                  aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${n.name}`}
+                  data-bs-toggle={n.code}
+                  className="-ml-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <ChevronRight className={`size-3.5 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+                </button>
+              ) : (
+                <span className="size-5 shrink-0" aria-hidden="true" />
+              )}
+              {canDrill ? (
+                <button
+                  type="button"
+                  onClick={() => onDrill({ accountId: n.accountId, code: n.code, name: n.name })}
+                  data-drilldown={n.name}
+                  className="inline-flex min-w-0 items-center gap-1 truncate text-left text-sm text-blue-700 underline-offset-2 hover:underline"
+                >
+                  {n.name} <ChevronRight className="size-3.5 shrink-0" />
+                </button>
+              ) : (
+                <span className={`truncate text-sm ${isParent ? 'font-medium' : 'text-muted-foreground'}`}>{n.name}</span>
+              )}
+            </div>
+            <span className={`shrink-0 pl-3 font-mono text-sm ${amount < 0 ? 'text-red-700' : ''} ${isParent ? 'font-medium' : ''}`}>
+              {formatMoney(amount, currency)}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+// Export rows keep each account's OWN amount, so the Amount column still
+// foots to the section total exactly as it did before the hierarchy
+// existed; the nesting is carried by indenting the name instead.
+function treeExportRows(nodes: AccountNode[], section: string): ExportRow[] {
+  return flattenAll(nodes).map((n) => ({
+    Section: section,
+    Line: `${'    '.repeat(n.depth)}${n.name}`,
+    Amount: n.amount,
+  }));
 }
 
 function StatementSkeleton() {
@@ -153,21 +241,26 @@ export function BalanceSheetView({ filters, onExportReady }: ReportViewProps) {
   const { data: balanceSheet, isLoading } = useBalanceSheet({ entityId: filters.entityId, asOfDate: filters.endDate, currency });
   const [drill, setDrill] = useState<{ accountId: number; code: string; name: string } | null>(null);
 
+  const assetTree = React.useMemo(() => buildAccountTree(balanceSheet?.assets?.accounts ?? []), [balanceSheet]);
+  const liabilityTree = React.useMemo(() => buildAccountTree(balanceSheet?.liabilities?.accounts ?? []), [balanceSheet]);
+  const equityTree = React.useMemo(() => buildAccountTree(balanceSheet?.equity?.accounts ?? []), [balanceSheet]);
+
   useEffect(() => {
     if (!balanceSheet) return onExportReady(null);
     onExportReady({
       sheetName: 'Balance Sheet',
       rows: [
-        ...balanceSheet.assets.accounts.map((a: any) => ({ Section: 'Assets', Line: a.name, Amount: a.amount })),
+        ...treeExportRows(assetTree, 'Assets'),
         { Section: 'Assets', Line: 'Total Assets', Amount: balanceSheet.assets.total },
-        ...balanceSheet.liabilities.accounts.map((a: any) => ({ Section: 'Liabilities', Line: a.name, Amount: a.amount })),
+        ...treeExportRows(liabilityTree, 'Liabilities'),
         { Section: 'Liabilities', Line: 'Total Liabilities', Amount: balanceSheet.liabilities.total },
+        ...treeExportRows(equityTree, 'Equity'),
         { Section: 'Equity', Line: "Owner's Equity", Amount: balanceSheet.equity.ownersEquity },
         { Section: 'Equity', Line: 'Retained Earnings', Amount: balanceSheet.equity.retainedEarnings },
         { Section: 'Equity', Line: 'Total Equity', Amount: balanceSheet.equity.total },
       ],
     });
-  }, [balanceSheet, onExportReady]);
+  }, [balanceSheet, assetTree, liabilityTree, equityTree, onExportReady]);
 
   return (
     <div id="statement-print-area" data-report="balance-sheet" className="border border-gray-100 rounded-2xl bg-white shadow-sm p-6 max-w-2xl">
@@ -181,20 +274,15 @@ export function BalanceSheetView({ filters, onExportReady }: ReportViewProps) {
           </div>
 
           <SectionHeading first>Assets</SectionHeading>
-          {balanceSheet.assets.accounts.map((a: any) => (
-            <StatementRow key={a.code} label={a.name} amount={a.amount} currency={currency} indent
-              onDrill={hasSubledger(a.category) ? () => setDrill({ accountId: a.accountId, code: a.code, name: a.name }) : undefined} />
-          ))}
+          <AccountTreeRows nodes={assetTree} currency={currency} onDrill={setDrill} />
           <StatementRow label="Total Assets" amount={balanceSheet.assets.total} currency={currency} bold />
 
           <SectionHeading>Liabilities</SectionHeading>
-          {balanceSheet.liabilities.accounts.map((a: any) => (
-            <StatementRow key={a.code} label={a.name} amount={a.amount} currency={currency} indent
-              onDrill={hasSubledger(a.category) ? () => setDrill({ accountId: a.accountId, code: a.code, name: a.name }) : undefined} />
-          ))}
+          <AccountTreeRows nodes={liabilityTree} currency={currency} onDrill={setDrill} />
           <StatementRow label="Total Liabilities" amount={balanceSheet.liabilities.total} currency={currency} bold />
 
           <SectionHeading>Equity</SectionHeading>
+          <AccountTreeRows nodes={equityTree} currency={currency} onDrill={setDrill} />
           <StatementRow label="Owner's Equity" amount={balanceSheet.equity.ownersEquity} currency={currency} indent />
           <StatementRow label="Retained Earnings" amount={balanceSheet.equity.retainedEarnings} currency={currency} indent />
           <StatementRow label="Total Equity" amount={balanceSheet.equity.total} currency={currency} bold />

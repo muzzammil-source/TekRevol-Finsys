@@ -11,7 +11,7 @@
     "start": "node --import tsx/esm server/index.ts",
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
-    "test": "node --import tsx/esm --test server/**/*.test.ts"
+    "test": "node --import tsx/esm --test server/**/*.test.ts src/**/*.test.ts"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

@@ -6323,6 +6323,14 @@ app.get("/api/reports/balance-sheet", (req, res) => {
     assets: { accounts: assetRows, total: totalAssets },
     liabilities: { accounts: liabilityRows, total: totalLiabilities },
     equity: {
+      // The posted equity accounts themselves, so the statement can show
+      // the same parent/sub-account hierarchy under Equity that Assets and
+      // Liabilities already carry (2026-12-16). These sum to ownersEquity
+      // by their OWN amounts -- Retained Earnings is NOT among them, since
+      // it is computed, never posted (see above) -- so a reader adding this
+      // list up gets ownersEquity, and Total Equity stays
+      // ownersEquity + retainedEarnings exactly as before.
+      accounts: equityDirectRows,
       ownersEquity,
       retainedEarnings,
       total: totalEquity,
