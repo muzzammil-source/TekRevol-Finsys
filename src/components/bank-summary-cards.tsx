@@ -106,7 +106,28 @@ export function BankSummaryCards({
   // wider screen, gracefully down to one on a phone.
   const grid = 'grid gap-2 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]';
 
+  // On the Dashboard this section is supplementary, and every account's
+  // card can legitimately be hidden -- so it renders nothing at all rather
+  // than an empty box (2026-12-16). The page's wrapper spaces its children
+  // with `space-y-6`, i.e. margins via `> * + *`, so returning null leaves
+  // no DOM node and therefore no gap either: the KPI row sits directly
+  // above Cash Flow Trend, with no blank band between them.
+  //
+  // The loading skeleton is skipped here for the same reason. Rendering it
+  // would reserve exactly the band we are trying to remove and then drop it
+  // once the cards turn out to be hidden -- the flash of empty space the
+  // placeholder box was already criticised for. The cost is that a
+  // Dashboard WITH visible cards pops them in rather than fading a skeleton
+  // out; that is a deliberate trade, since the KPI row above already shows
+  // the page is loading.
+  //
+  // Bank Reconciliation is unaffected: there the cards are the subject of
+  // the page, so it keeps both the skeleton and the empty-state guidance,
+  // which is the only place that tells a new user how to add an account.
+  const isDashboard = surface === 'dashboard';
+
   if (isLoading) {
+    if (isDashboard) return null;
     return (
       <div className={grid} data-bank-summary-loading>
         {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-[104px] w-full rounded-md" />)}
@@ -115,6 +136,7 @@ export function BankSummaryCards({
   }
 
   if (cards.length === 0) {
+    if (isDashboard) return null;
     return (
       <SurfaceCard>
         <div className="py-6 text-center text-[13px] text-gray-400">
