@@ -381,14 +381,20 @@ function UploadStatementModal({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) reset(); onOpenChange(o); }}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      {/* Bank statements are wide: long narrations plus date, reference and
+          debit/credit columns. At the dialog's default max-w-lg the preview
+          table could only be read by scrolling left and right. It is widened
+          here and laid out as a flex column -- header and footer fixed, body
+          scrolling -- so "Upload & Parse" stays on screen however long the
+          mapping section gets (2026-12-16). */}
+      <DialogContent className="flex max-h-[88vh] w-[calc(100vw-2rem)] max-w-3xl flex-col overflow-hidden lg:max-w-4xl">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Upload Bank Statement</DialogTitle>
           <DialogDescription>CSV, OFX, or QBO. Duplicate transactions are detected automatically.</DialogDescription>
         </DialogHeader>
 
         {result ? (
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             <div className="flex items-center gap-2 text-sm font-medium">
               <CheckCircle2 className="size-4 text-green-600" />
               Parsed as {result.format.toUpperCase()}
@@ -423,7 +429,7 @@ function UploadStatementModal({
             )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
             <div>
               <label className="text-sm font-medium mb-1.5 block">Bank Account</label>
               {preselectedAccountId ? (
@@ -487,12 +493,12 @@ function UploadStatementModal({
             {previewRows && (
               <div>
                 <div className="text-xs font-medium text-muted-foreground mb-1">Preview (first {previewRows.length} lines)</div>
-                <div className="max-h-40 overflow-auto border rounded-md">
+                <div className="overflow-x-auto rounded-md border">
                   <Table>
                     <TableBody>
                       {previewRows.map((row, i) => (
                         <TableRow key={i}>
-                          {row.map((cell, j) => <TableCell key={j} className="text-xs font-mono whitespace-nowrap">{cell}</TableCell>)}
+                          {row.map((cell, j) => <TableCell key={j} className="max-w-[32ch] break-words align-top text-xs font-mono">{cell}</TableCell>)}
                         </TableRow>
                       ))}
                     </TableBody>
@@ -502,8 +508,8 @@ function UploadStatementModal({
             )}
 
             {isCsv && autoMapping && !showManualMapping && (
-              <div className="flex items-center justify-between rounded-md border bg-muted/40 px-3 py-2 text-xs">
-                <div className="space-y-0.5">
+              <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                <div className="min-w-0 space-y-0.5 break-words">
                   <div className="font-medium flex items-center gap-1.5"><CheckCircle2 className="size-3.5 text-green-600" /> Columns auto-detected</div>
                   <div className="text-muted-foreground">
                     Date: <span className="font-mono">{autoMapping.dateColumn}</span> · Description: <span className="font-mono">{autoMapping.descriptionColumn}</span> ·{' '}
@@ -512,7 +518,7 @@ function UploadStatementModal({
                     )}
                   </div>
                 </div>
-                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setShowManualMapping(true)}>Change</Button>
+                <Button variant="ghost" size="sm" className="h-7 shrink-0 text-xs" onClick={() => setShowManualMapping(true)}>Change</Button>
               </div>
             )}
 
@@ -521,7 +527,7 @@ function UploadStatementModal({
                 <div className="text-xs font-medium text-muted-foreground">
                   {autoMapping ? 'Adjust column mapping' : "Couldn't auto-detect columns — map them manually"}
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="text-xs font-medium mb-1 block">Date Column</label>
                     <Select value={manualDateColumn} onValueChange={setManualDateColumn}>
@@ -550,7 +556,7 @@ function UploadStatementModal({
                       <SelectContent>{csvHeaders.map((h) => <SelectItem key={h} value={h}>{h}</SelectItem>)}</SelectContent>
                     </Select>
                   ) : (
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <Select value={manualDebitColumn} onValueChange={setManualDebitColumn}>
                         <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Debit column" /></SelectTrigger>
                         <SelectContent>{csvHeaders.map((h) => <SelectItem key={h} value={h}>{h}</SelectItem>)}</SelectContent>
@@ -570,7 +576,7 @@ function UploadStatementModal({
           </div>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t pt-4">
           {result ? (
             <Button onClick={() => { reset(); onOpenChange(false); }}>Done</Button>
           ) : (
