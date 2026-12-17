@@ -109,12 +109,22 @@ export function GLAccountSelect({
                   className="text-xs"
                 >
                   <Check className={cn('mr-2 size-3', String(value) === String(a.id) ? 'opacity-100' : 'opacity-0')} />
-                  <span className="font-mono text-muted-foreground mr-2">{a.code}</span>
+                  {/* The code is no longer shown here (2026-12-17): when
+                      categorising a transaction the name is what is being
+                      chosen, and the account type is the useful thing to see
+                      beside it. Typing a code still finds the account --
+                      `value` below keeps carrying "<code> <name>", so the
+                      filter is unchanged. */}
                   <span className="truncate flex-1">{a.name}</span>
                   {!a.entityId && (
                     <Badge variant="outline" className="ml-2 border-transparent bg-gray-100 text-gray-500 text-[9px]">
                       Shared
                     </Badge>
+                  )}
+                  {a.type && (
+                    <span className="shrink-0 text-[10px] uppercase tracking-wide text-muted-foreground" data-account-type>
+                      {a.type}
+                    </span>
                   )}
                 </CommandItem>
               ))}
