@@ -18,6 +18,12 @@ import {
 import { parseTransactionDetailByAccount, pairTransactions, inferAccountType, parseDate as parseImportDate } from "./qb-import";
 import { backupConfigFor, listBackups, runBackup, scheduleBackups } from "./backup";
 import {
+  attributionFallbackEntity,
+  classifyScopeChange,
+  scopeChangeBlocker,
+  type AccountHistoryFacts,
+} from "./account-scope";
+import {
   Configuration,
   CountryCode,
   PlaidApi,
@@ -6623,10 +6629,16 @@ app.get("/api/reports/cash-flow", (req, res) => {
   const displayCurrency = currency || "USD";
   const entId = entityId ? Number(entityId) : undefined;
 
+  // A Shared cash head (entityId NULL) belongs to every entity, so an
+  // entity-scoped view has to INCLUDE it and scope the amounts instead --
+  // by je.entityId, which is where entity attribution actually lives.
+  // Matching on `entityId = ?` alone silently dropped such an account from
+  // every single-entity cash figure (2026-12-17), which is also what made
+  // converting a bank head to Shared unsafe.
   let cashAcctQ = "SELECT * FROM accounts WHERE category = 'Cash & Equivalents' AND isActive = 1";
   const cashAcctParams: any[] = [];
   if (entId) {
-    cashAcctQ += " AND entityId = ?";
+    cashAcctQ += " AND (entityId = ? OR entityId IS NULL)";
     cashAcctParams.push(entId);
   }
   const cashAccounts = db.prepare(cashAcctQ).all(...cashAcctParams) as any[];
@@ -6970,13 +6982,24 @@ app.get("/api/reports/cash-flow-trend", (req, res) => {
   const entId = entityId ? Number(entityId) : undefined;
   const byDay = granularity === "day";
 
+  // A Shared cash head (entityId NULL) belongs to every entity, so an
+  // entity-scoped view has to INCLUDE it and scope the amounts instead --
+  // by je.entityId, which is where entity attribution actually lives.
+  // Matching on `entityId = ?` alone silently dropped such an account from
+  // every single-entity cash figure (2026-12-17), which is also what made
+  // converting a bank head to Shared unsafe.
   let cashAcctQ = "SELECT id FROM accounts WHERE category = 'Cash & Equivalents' AND isActive = 1";
   const cashParams: any[] = [];
   if (entId) {
-    cashAcctQ += " AND entityId = ?";
+    cashAcctQ += " AND (entityId = ? OR entityId IS NULL)";
     cashParams.push(entId);
   }
   const cashAccountIds = (db.prepare(cashAcctQ).all(...cashParams) as { id: number }[]).map((r) => r.id);
+  // Unlike /api/reports/cash-flow, the two queries below had no entity
+  // filter at all -- they leaned on the account set being entity-owned.
+  // Now that the set can include a Shared head, the lines must be scoped.
+  const entClause = entId ? " AND je.entityId = ?" : "";
+  const entArg: any[] = entId ? [entId] : [];
   const rateFound = convertFromUsd(0, displayCurrency, endDate).rateFound;
   if (cashAccountIds.length === 0) {
     return res.json({ startDate, endDate, currency: displayCurrency, rateFound, granularity: byDay ? "day" : "month", series: [] });
@@ -6987,17 +7010,17 @@ app.get("/api/reports/cash-flow-trend", (req, res) => {
   const openingUsd = (db.prepare(
     `SELECT COALESCE(SUM(jl.debit * COALESCE(jl.exchangeRate,1)),0) - COALESCE(SUM(jl.credit * COALESCE(jl.exchangeRate,1)),0) AS bal
      FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journalEntryId
-     WHERE je.status = 'Posted' AND jl.accountId IN (${idList}) AND je.transactionDate < ?`,
-  ).get(startDate) as any).bal || 0;
+     WHERE je.status = 'Posted' AND jl.accountId IN (${idList}) AND je.transactionDate < ?${entClause}`,
+  ).get(startDate, ...entArg) as any).bal || 0;
 
   const rows = db.prepare(
     `SELECT je.transactionDate AS date,
             COALESCE(SUM(jl.debit  * COALESCE(jl.exchangeRate,1)),0) AS inUsd,
             COALESCE(SUM(jl.credit * COALESCE(jl.exchangeRate,1)),0) AS outUsd
      FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journalEntryId
-     WHERE je.status = 'Posted' AND jl.accountId IN (${idList}) AND je.transactionDate BETWEEN ? AND ?
+     WHERE je.status = 'Posted' AND jl.accountId IN (${idList}) AND je.transactionDate BETWEEN ? AND ?${entClause}
      GROUP BY je.transactionDate ORDER BY je.transactionDate`,
-  ).all(startDate, endDate) as any[];
+  ).all(startDate, endDate, ...entArg) as any[];
 
   // Every bucket in the range appears, including empty ones, so the curve
   // doesn't jump over months with no activity.
@@ -7102,14 +7125,24 @@ app.get("/api/reports/executive", (req, res) => {
 
   // Cash on hand: every active Cash & Equivalents account (optionally
   // scoped to one entity), same account set /api/reports/cash-flow uses.
+  // A Shared cash head (entityId NULL) belongs to every entity, so an
+  // entity-scoped view has to INCLUDE it and scope the amounts instead --
+  // by je.entityId, which is where entity attribution actually lives.
+  // Matching on `entityId = ?` alone silently dropped such an account from
+  // every single-entity cash figure (2026-12-17), which is also what made
+  // converting a bank head to Shared unsafe.
   let cashAcctQ = "SELECT id FROM accounts WHERE category = 'Cash & Equivalents' AND isActive = 1";
   const cashParams: any[] = [];
   if (entId) {
-    cashAcctQ += " AND entityId = ?";
+    cashAcctQ += " AND (entityId = ? OR entityId IS NULL)";
     cashParams.push(entId);
   }
   const cashAccountIds = (db.prepare(cashAcctQ).all(...cashParams) as { id: number }[]).map((r) => r.id);
-  const totalCashUsd = cashAccountIds.reduce((s, id) => s + computeGlAccountBalance(id, asOf), 0);
+  // computeGlAccountBalance's third argument scopes the balance to an
+  // entity's own postings, so a Shared head contributes only this entity's
+  // cash here -- never every entity's, which would overstate the runway.
+  const cashEntityIds = entId ? [entId] : null;
+  const totalCashUsd = cashAccountIds.reduce((s, id) => s + computeGlAccountBalance(id, asOf, cashEntityIds), 0);
   const avgDailyBurnUsd = monthlyBurnRateUsd / 30;
   // null = no burn in the trailing window (division by zero would be
   // meaningless, not "infinite runway" in any actionable sense).
@@ -7494,6 +7527,64 @@ function validateParentAssignment(childId: number | null, parentId: number | nul
 // changes: deleting a used account would break history (and hit raw FK
 // errors), and re-typing or re-owning one with posted lines would silently
 // reclassify past periods on every statement.
+// Gathers what the database knows about an account's history, for the
+// entity-scope rules in server/account-scope.ts.
+function accountHistoryFacts(accountId: number): AccountHistoryFacts {
+  const postedLines = (db
+    .prepare("SELECT COUNT(*) n FROM journal_lines WHERE accountId = ?")
+    .get(accountId) as { n: number }).n;
+  // Any status, not just Posted: a draft that is waiting to be posted is
+  // still activity booked to an entity, and narrowing the account under it
+  // would make that draft unpostable.
+  const postingEntityIds = (db
+    .prepare(
+      `SELECT DISTINCT je.entityId AS id
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.journalEntryId
+        WHERE jl.accountId = ? AND je.entityId IS NOT NULL`,
+    )
+    .all(accountId) as { id: number }[]).map((r) => Number(r.id));
+  const bankFeedEntityIds = (db
+    .prepare("SELECT DISTINCT entityId AS id FROM bank_accounts WHERE glAccountId = ? AND entityId IS NOT NULL")
+    .all(accountId) as { id: number }[]).map((r) => Number(r.id));
+  const row = db.prepare("SELECT subType FROM accounts WHERE id = ?").get(accountId) as any;
+  return {
+    postedLines,
+    postingEntityIds,
+    bankFeedEntityIds,
+    isIntercompanyClearing: String(row?.subType || "") === "Intercompany Clearing",
+  };
+}
+
+/**
+ * Stamps the account's previous entity onto any journal entry touching it
+ * that has no usable entity of its own — null, or pointing at an entity
+ * that no longer exists. Returns how many entries were repaired.
+ *
+ * `journal_entries.entityId` is NOT NULL, so in a healthy database this
+ * finds nothing; it covers rows written before that constraint or left
+ * dangling by a deleted entity. Posted entries are updated directly rather
+ * than through the Draft-flip dance: this writes `journal_entries.entityId`
+ * only, never a `journal_lines` amount, so the immutability triggers on
+ * posted LINES are not involved and no figure changes -- the entry keeps
+ * every debit and credit it had, and simply names where it belongs.
+ */
+function attributeOrphanedEntries(accountId: number, fallbackEntityId: number): number {
+  const orphans = db
+    .prepare(
+      `SELECT DISTINCT je.id AS id
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.journalEntryId
+         LEFT JOIN entities e ON e.id = je.entityId
+        WHERE jl.accountId = ? AND (je.entityId IS NULL OR e.id IS NULL)`,
+    )
+    .all(accountId) as { id: number }[];
+  if (orphans.length === 0) return 0;
+  const stamp = db.prepare("UPDATE journal_entries SET entityId = ? WHERE id = ?");
+  for (const o of orphans) stamp.run(fallbackEntityId, o.id);
+  return orphans.length;
+}
+
 function accountUsage(accountId: number) {
   const n = (sql: string) => (db.prepare(sql).get(accountId) as { n: number }).n;
   return {
@@ -7637,19 +7728,37 @@ app.put("/api/accounts/:id", (req, res) => {
   const accountId = Number(req.params.id);
   const nextParentId = req.body.parentId !== undefined ? normalizeParentId(req.body.parentId) : existing.parentId;
 
-  // Statutory lock: once lines are posted, Main Type and owning entity are
-  // part of the historical record. Changing them would silently move past
-  // amounts between the P&L and Balance Sheet (type) or between companies'
-  // books (entity). Open a new account and deactivate this one instead.
+  // Statutory lock on Main Type: once lines are posted, changing it would
+  // silently move past amounts between the P&L and the Balance Sheet.
   const typeChanged = type !== existing.type;
   const entityChanged = (nextEntityId ?? null) !== (existing.entityId ?? null);
-  if (typeChanged || entityChanged) {
+  if (typeChanged) {
     const usage = accountUsage(accountId);
     if (usage.journalLines > 0) {
       return res.status(409).json({
-        error: `This account has ${usage.journalLines} posted journal line(s), so its ${typeChanged ? "Main Type" : "entity"} can't change — that would reclassify past periods. Create a new account and deactivate this one instead.`,
+        error: `This account has ${usage.journalLines} posted journal line(s), so its Main Type can't change — that would reclassify past periods. Create a new account and deactivate this one instead.`,
       });
     }
+  }
+
+  // Entity scope. Until 2026-12-17 this shared the Main Type lock above, so
+  // an account with any posted line was frozen to its entity in every
+  // direction -- including Specific -> Shared, which is a WIDENING and
+  // moves nothing. Entity attribution is carried by journal_entries.entityId
+  // (NOT NULL) and bank_accounts.entityId (NOT NULL), and every report
+  // filters on those; no report reads accounts.entityId. So opening an
+  // account up to every entity leaves each historical amount exactly where
+  // it was booked. See server/account-scope.ts for the full argument and
+  // for the two cases that are still refused.
+  const scopeChange = classifyScopeChange(existing.entityId ?? null, nextEntityId ?? null);
+  let historyFacts: AccountHistoryFacts | null = null;
+  if (entityChanged) {
+    historyFacts = accountHistoryFacts(accountId);
+    const blocker = scopeChangeBlocker(scopeChange, historyFacts);
+    if (blocker) return res.status(409).json({ error: blocker });
+  }
+
+  if (typeChanged || entityChanged) {
     // Sub-accounts must keep matching their parent's type and ownership.
     const children = db.prepare("SELECT name, type, entityId FROM accounts WHERE parentId = ?").all(accountId) as any[];
     const clash = children.find((c) => c.type !== type || (nextEntityId !== null && c.entityId !== null && Number(c.entityId) !== Number(nextEntityId)) || (nextEntityId !== null && c.entityId === null));
@@ -7661,7 +7770,12 @@ app.put("/api/accounts/:id", (req, res) => {
   if (parentError) return res.status(400).json({ error: parentError });
 
   try {
-    db.prepare(
+    // The attribution pass and the account update are one transaction: a
+    // half-converted account -- history stamped but the account still
+    // naming its old entity, or the reverse -- is not a state worth being
+    // able to reach.
+    let entriesAttributed = 0;
+    const runAccountUpdate = () => db.prepare(
       "UPDATE accounts SET code=?,category=?,name=?,type=?,description=?,subType=?,entityId=?,isActive=?,parentId=?,hideFromDashboard=? WHERE id=?",
     ).run(
       code,
@@ -7684,7 +7798,33 @@ app.put("/api/accounts/:id", (req, res) => {
           : 0,
       accountId,
     );
-    res.json(db.prepare("SELECT * FROM accounts WHERE id=?").get(req.params.id));
+    const applyUpdate = db.transaction(() => {
+      // Attribute first, update second: while the account still names its
+      // old entity, that entity is the evidence the repair depends on.
+      const fallback = attributionFallbackEntity(scopeChange);
+      if (fallback !== null) entriesAttributed = attributeOrphanedEntries(accountId, fallback);
+      runAccountUpdate();
+    });
+    applyUpdate();
+    const updated = db.prepare("SELECT * FROM accounts WHERE id=?").get(req.params.id) as any;
+    // Reported so the UI can say what the conversion actually did rather
+    // than leaving the user to wonder what happened to the history.
+    res.json(
+      entityChanged
+        ? {
+            ...updated,
+            entityScopeChange: {
+              kind: scopeChange.kind,
+              previousEntityId: existing.entityId ?? null,
+              entityId: nextEntityId ?? null,
+              postedLinesPreserved: historyFacts?.postedLines ?? 0,
+              postingEntityIds: historyFacts?.postingEntityIds ?? [],
+              bankFeedsPreserved: historyFacts?.bankFeedEntityIds.length ?? 0,
+              entriesAttributed,
+            },
+          }
+        : updated,
+    );
   } catch (err: any) {
     res.status(400).json({ error: err.message || "Failed to update account" });
   }

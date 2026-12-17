@@ -5217,3 +5217,70 @@ transaction pointing at a matched entry was **refused with exit code 1**
 and nothing changed.
 
 `pnpm run typecheck` clean, 25/25 tests pass.
+
+---
+
+## 2026-12-17 — Converting an account from Specific to Shared — COMPLETED
+
+**The block was wrong in one direction.** `PUT /api/accounts/:id` froze an
+account's entity in *every* direction once it had a posted line, sharing
+the statutory lock that exists for Main Type. That lock is right for Main
+Type (it moves amounts between the P&L and the Balance Sheet) but wrong
+for Specific → Shared, because **no report derives entity attribution
+from `accounts.entityId`**:
+
+- ledger activity is attributed by `journal_entries.entityId` (NOT NULL);
+- uploaded statement rows by `bank_accounts.entityId` (also NOT NULL);
+- `queryPostedLines`, `queryPostedLinesMonthly` and the general-ledger
+  query — i.e. trial balance, balance sheet, P&L, GL, cash flow and the
+  executive figures — all filter on `je.entityId`.
+
+So widening an account to Shared moves nothing. The rules now live in
+`server/account-scope.ts` (pure, 13 tests in `account-scope.test.ts`):
+widening is allowed with history; narrowing only when the target entity
+is the only one with activity here; moving between two entities is still
+refused once anything is posted.
+
+**Two refusals kept, for real reasons.** An `Intercompany Clearing` head
+is reported BY its owning entity (`/api/reports/intercompany-balances`
+selects `a.entityId AS ownerEntityId`) and the consolidated elimination
+counts an entity-less account in every entity at once — so it may not
+become Shared. And narrowing is refused when another entity has activity
+here, since the account would then claim to belong somewhere its history
+does not.
+
+**A real bug found on the way, and fixed.** Four paths selected cash
+accounts with `accounts.entityId = ?`, which never matches NULL, so a
+Shared cash head was silently dropped from **every** entity's cash
+figures. `/api/reports/cash-flow`, `/api/reports/cash-flow-trend` and
+`/api/reports/executive` (cash on hand + runway) now include Shared heads
+and scope the amounts by `je.entityId` instead —
+`computeGlAccountBalance`'s third argument does this for the runway.
+cash-flow-trend had **no** entity filter on its line queries at all; it
+leaned entirely on the account set being entity-owned, so both of its
+queries gained one. `/api/banking/cards` is deliberately unchanged: it is
+a card listing whose local-currency presentation is derived from the
+owning entity, which a Shared head does not have, so such a head shows in
+the all-entities view only.
+
+**The attribution pass** the brief asked for is `attributeOrphanedEntries`
+— it stamps the account's previous entity onto any entry touching it that
+has no usable entity (NULL, or a deleted one), in the same transaction as
+the update. In a healthy database it finds nothing (the column is NOT
+NULL); it covers rows predating that constraint. The count comes back in
+the response's new `entityScopeChange` object.
+
+**Verified end to end** against a live API on a bank head with four
+posted lines, a bank feed and two entities. Converting it to Shared left
+all ten report snapshots for its entity byte-identical — trial balance,
+balance sheet, income statement, cash flow, cash trend, executive,
+intercompany, and both consolidated reports — the single difference being
+the general ledger's `accounts[0].entityId` going `36 → null`, which is
+the account's own scope and not a figure. Cash on hand stayed 5300 and
+the runway 176.7 days. Entity B then posted 800 into the now-Shared head:
+A stayed at 5300, B showed −800, consolidated 4500, and all three balance
+sheets verified `balanced: true, variance: 0` with the trial balance
+footing in each scope. All three refusals fired.
+
+`pnpm run typecheck` clean, 48/48 tests, `pnpm run build` clean.
+Docs updated: `docs/API.md`, `docs/DATA-MODEL.md`.
