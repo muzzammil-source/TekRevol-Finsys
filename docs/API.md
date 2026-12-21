@@ -81,6 +81,14 @@ Account fields: `id`, `code`, `category`, `name`, `type` (`Asset` \| `Liability`
 
 Contact create/update also accept `openingBalance` (number, entity functional currency) and `openingBalanceDate` (as-of date). A non-zero opening balance requires an entity (400 for Shared). The balance fields returned per contact include `openingBalance`, `openingBalanceCurrency`, `openingBalanceDate`, `openingBalanceEntryId`; `outstandingUSD` is the Current Balance. Updating re-posts the opening entry only when amount/date (or type/entity) changes; deleting a contact whose only activity is its opening balance removes that entry too. Trial Balance rows now include `category`; Balance Sheet account rows include `accountId`.
 
+**Currency on amount fields (2026-12-21).** Two different bases appear in these payloads and the field names are the only thing that distinguishes them, so read them carefully:
+
+- `GET /api/accounts/:id/register` returns each line's `debit` / `credit` **as entered**, with that line's own `currency` and `exchangeRate`, plus `runningBalanceUSD` — the server's translation at each line's own stamped rate. A register can therefore mix currencies down the Debit column while the Balance column stays USD.
+- `GET /api/reports/general-ledger` returns `debit` / `credit` **already translated to USD** (`r.debit * rate`). Its new `sourceCurrency` field (2026-12-21) names the currency the line was *entered* in — it must never be used to label those figures, which are USD.
+- `GET /api/reports/subledger` returns both: native `debit`/`credit` with `currency`, and explicit `debitUSD`/`creditUSD`.
+
+Nothing in the UI converts; display helpers in `src/lib/money.ts` only label what the server sends.
+
 **Changing an account's Main Type (2026-12-21).** Posted history no longer blocks it. No report stores a line's type — `queryPostedLines` selects `a.type IN (...)` and `summarizeByAccount` takes the normal-balance side from the live row — so changing the type reclassifies every posted line in the account at once, with no backfill. Debits and credits are untouched, so the trial balance still foots; and what leaves one side of A = L + E arrives in Retained Earnings on the other, so the Balance Sheet still balances. **Prior periods are restated**: a statement printed before the change will not match one printed after it.
 
 Three changes are still refused with **409**: an account a bank feed posts into, or one whose category is `Cash & Equivalents`, leaving `Asset` (cash on hand, the cash-flow statement and the runway are computed from those); and an `Intercompany Clearing` account becoming anything but `Asset` or `Liability` (the report pairs Due From with Due To by type).

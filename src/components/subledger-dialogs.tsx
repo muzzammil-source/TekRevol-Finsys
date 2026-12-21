@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { entityLabel } from '@/lib/constants';
 import { CheckCircle2, ChevronRight, FileSpreadsheet, FileText, XCircle } from 'lucide-react';
+import { BASE_CURRENCY, formatMoney, formatNative, translatedBasisNote } from '@/lib/money';
 
 // Customer / Vendor sub-ledger dialogs (2026-09-16), shared by the Contacts
 // page and the Trial Balance / Balance Sheet drill-downs. Every figure comes
@@ -15,16 +16,12 @@ import { CheckCircle2, ChevronRight, FileSpreadsheet, FileText, XCircle } from '
 // stored balance.
 
 export function usd(n: number | null | undefined) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n || 0);
+  return formatMoney(n, BASE_CURRENCY);
 }
 
-function native(n: number, currency: string) {
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(n);
-  } catch {
-    return `${n.toFixed(2)} ${currency}`;
-  }
-}
+// native() now comes from the shared module (2026-12-21) — three copies
+// of this had grown up in separate files.
+const native = formatNative;
 
 /** Statement of Account: every posted line for the contact, with the AR/AP running balance. */
 export function ContactStatementDialog({ contactId, onOpenChange }: { contactId: number | null; onOpenChange: (o: boolean) => void }) {
@@ -74,6 +71,12 @@ export function ContactStatementDialog({ contactId, onOpenChange }: { contactId:
               : 'Loading…'}
           </DialogDescription>
         </DialogHeader>
+        {/* The columns already say "(USD)" and the API really does send
+            debitUSD/creditUSD -- but nothing said WHERE a foreign figure
+            came from. Shown only when a foreign line is present. */}
+        {translatedBasisNote(lines) && (
+          <div className="mb-2 text-[11px] text-amber-700" data-statement-currency-basis>{translatedBasisNote(lines)}</div>
+        )}
         <div className="max-h-[60vh] overflow-auto rounded-md border">
           <Table className="table-fixed min-w-[860px]">
             <colgroup>
@@ -87,7 +90,7 @@ export function ContactStatementDialog({ contactId, onOpenChange }: { contactId:
                 <TableHead className="text-xs">Account</TableHead>
                 <TableHead className="text-xs text-right">Debit (USD)</TableHead>
                 <TableHead className="text-xs text-right">Credit (USD)</TableHead>
-                <TableHead className="text-xs text-right">Balance</TableHead>
+                <TableHead className="text-xs text-right">Balance ({BASE_CURRENCY})</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

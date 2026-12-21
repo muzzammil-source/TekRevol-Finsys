@@ -6478,6 +6478,11 @@ app.get("/api/reports/general-ledger", (req, res) => {
 
   let q = `
     SELECT jl.id as lineId, jl.accountId, jl.debit, jl.credit, jl.exchangeRate, jl.memo, jl.brandId,
+           -- The line's OWN currency (2026-12-21). debit/credit are the
+           -- amounts as entered; without this the report had no way to say
+           -- so, and rendered an AED debit beside a USD running balance
+           -- with nothing to tell them apart.
+           jl.currency,
            a.code, a.name as accountName, a.type, a.subType, a.entityId as accountEntityId,
            je.id as journalEntryId, je.entryNumber, je.transactionDate, je.description, je.reference, je.entityId,
            je.accountingPeriod, je.chargedToEntityId, je.source,
@@ -6584,6 +6589,11 @@ app.get("/api/reports/general-ledger", (req, res) => {
       // Where this line came from, in the "Transaction Type" sense: a bank
       // feed posting, a manual journal, an import.
       transactionType: r.source || "Manual",
+      // The currency the line was ENTERED in. `debit`/`credit` below are
+      // already translated to USD (r.debit * rate), so this is here to let
+      // the report say "translated from AED", never to label those figures
+      // as AED -- they are not (2026-12-21).
+      sourceCurrency: r.currency || "USD",
       splitAccounts: splitsFor(r.journalEntryId).filter((s) => s.accountId !== r.accountId),
       debit,
       credit,

@@ -24,6 +24,7 @@ import { ACCOUNT_TYPES, ACCOUNT_SUBTYPES, entityLabel } from '@/lib/constants';
 import { format } from 'date-fns';
 import { ResizableColGroup, ResizableHeaderCells, defaultWidths, useResizableColumns, type ResizableColumnDef } from '@/components/resizable-columns';
 import { showEntryMemo } from '@/lib/entry-memo';
+import { BASE_CURRENCY, balanceBasisNote, formatMoney, formatNative } from '@/lib/money';
 
 const TYPE_FILTER_LABELS: Record<string, string> = {
   Asset: 'Assets',
@@ -33,13 +34,10 @@ const TYPE_FILTER_LABELS: Record<string, string> = {
   Expense: 'Expenses',
 };
 
-function formatMoney(amount: number, currency = 'USD') {
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
-  } catch {
-    return `${amount.toFixed(2)} ${currency}`;
-  }
-}
+// formatMoney moved to src/lib/money.ts (2026-12-21). The local copy
+// defaulted its `currency` argument to USD, and the register modal called
+// it with no argument at all on Debit and Credit -- which are the amounts
+// AS ENTERED. An AED line therefore printed as "$1,000.00".
 
 // COA table columns (2026-09-17): no Currency column (everything is shown
 // in USD), type and entity as their own columns, all resizable.
@@ -388,12 +386,21 @@ function AccountRegisterModal({ account, onOpenChange, entityId, entityName }: {
   // Scoped to the COA entity filter, so the closing balance ties to the row.
   const { data, isLoading } = useAccountRegister(account?.id ?? null, undefined, entityId);
   const lines = (data?.lines || []) as any[];
+  // Debit and Credit are the amounts AS ENTERED, each in its own currency;
+  // runningBalanceUSD is the server's translation at each line's own
+  // stamped rate. Those are two different bases sitting side by side, so
+  // the header says which is which whenever more than one currency is in
+  // play, and stays quiet on an ordinary single-currency register.
+  const basisNote = balanceBasisNote(lines);
   return (
     <Dialog open={!!account} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>{account?.name} — Register</DialogTitle>
-          <DialogDescription>Posted journal lines for account {account?.code}{entityName ? ` in ${entityName}` : ' (all entities)'}, oldest first</DialogDescription>
+          <DialogDescription>
+            Posted journal lines for account {account?.code}{entityName ? ` in ${entityName}` : ' (all entities)'}, oldest first
+            {basisNote && <span className="mt-1 block text-[11px] text-amber-700" data-currency-basis>{basisNote}</span>}
+          </DialogDescription>
         </DialogHeader>
         <div className="max-h-[60vh] overflow-y-auto border rounded-md">
           {/* Same fixed column geometry as the General Ledger report. */}
@@ -413,7 +420,9 @@ function AccountRegisterModal({ account, onOpenChange, entityId, entityName }: {
                 <TableHead className="text-xs">Description</TableHead>
                 <TableHead className="text-xs text-right">Debit</TableHead>
                 <TableHead className="text-xs text-right">Credit</TableHead>
-                <TableHead className="text-xs text-right">Balance</TableHead>
+                {/* Named, because it is the one column that is never the
+                    entered currency -- it is always the USD translation. */}
+                <TableHead className="text-xs text-right">Balance ({BASE_CURRENCY})</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -433,11 +442,15 @@ function AccountRegisterModal({ account, onOpenChange, entityId, entityName }: {
                         <div className="truncate text-[10px] text-muted-foreground" title={l.description} data-entry-memo>Entry: {l.description}</div>
                       )}
                     </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">{l.debit ? formatMoney(l.debit) : ''}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">{l.credit ? formatMoney(l.credit) : ''}</TableCell>
+                    {/* As entered: formatNative writes AED as "AED 1,000.00"
+                        and USD as "$1,000.00", so the symbol is never a lie. */}
+                    <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap" data-register-debit>{l.debit ? formatNative(l.debit, l.currency) : ''}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap" data-register-credit>{l.credit ? formatNative(l.credit, l.currency) : ''}</TableCell>
                     {(() => {
                       const shown = naturalBalance(account?.type, l.runningBalanceUSD);
-                      return <TableCell className={`text-right font-mono text-xs tabular-nums whitespace-nowrap ${shown < 0 ? 'text-red-700' : ''}`}>{formatMoney(shown)}</TableCell>;
+                      // Explicitly BASE_CURRENCY: this figure is translated,
+                      // never the entered amount.
+                      return <TableCell className={`text-right font-mono text-xs tabular-nums whitespace-nowrap ${shown < 0 ? 'text-red-700' : ''}`} data-register-balance>{formatMoney(shown, BASE_CURRENCY)}</TableCell>;
                     })()}
                   </TableRow>
                 ))

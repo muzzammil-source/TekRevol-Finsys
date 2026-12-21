@@ -5343,3 +5343,57 @@ old code band (a 2xxx Expense), which is cosmetic only.
 
 `pnpm run typecheck` clean, 63/63 tests, `pnpm run build` clean.
 Docs updated: `docs/API.md`, `docs/DATA-MODEL.md`.
+
+---
+
+## 2026-12-21 — Currency labelling across registers and ledgers — COMPLETED
+
+**The reported bug.** The "Resource Cost — Register" modal printed an AED
+debit as `$10,000.00`. `src/pages/accounts.tsx` had its own `formatMoney`
+whose `currency` argument **defaulted to USD**, and the register called it
+with no argument at all on Debit and Credit — which are the amounts as
+entered. The data was never missing: the endpoint has always returned
+`jl.currency` per line.
+
+**Two bases, and the field names are the only thing separating them.**
+This is the fact the whole change rests on, and getting it wrong is easy:
+
+- `/api/accounts/:id/register` → `debit`/`credit` are NATIVE, with the
+  line's own `currency`; `runningBalanceUSD` is translated.
+- `/api/reports/general-ledger` → `debit`/`credit` are ALREADY USD
+  (`r.debit * rate`). Added `sourceCurrency` so the report can say where a
+  figure came from — never to label those figures with it.
+- `/api/reports/subledger` → returns both, named `debitUSD`/`creditUSD`.
+
+**I got this wrong mid-change and caught it before shipping:** the first
+version stamped the native currency onto the general ledger's Debit column,
+which would have printed "AED 2,723.00" for a figure that is 2,723 USD.
+Reverted; the GL keeps bare numbers and gains a note instead.
+
+**What shipped.** New `src/lib/money.ts`, replacing three copied `native()`
+helpers (accounts, subledger-dialogs, journal-entry) and the USD-defaulting
+`formatMoney`. Nothing in it converts — translation stays server-side at
+each line's stamped month rate. Two deliberately distinct notes:
+`balanceBasisNote` for a table with native columns beside a translated
+balance (the register), `translatedBasisNote` for one where everything is
+already translated (the GL, the contact statement). Both return null for a
+single-currency view, so ordinary USD screens are untouched.
+
+**Verified live** on a Resource Cost register holding one USD and two AED
+lines (AED 10,000 at 0.2723, AED 4,000 refund): Debit reads `AED 10,000.00`,
+Credit `AED 4,000.00`, the USD line still `$2,000.00`, the column header
+`BALANCE (USD)`, balances `$2,000.00 / $4,723.00 / $3,633.80`, and the
+caveat names both currencies. A USD-only register in the same book showed
+**no caveat and no currency codes**. The general ledger showed `2,723.00`
+as a bare USD number with the translation note on the two accounts holding
+AED lines and none on the USD-only account; its closing balance 3,633.80
+ties to the register's running balance exactly.
+
+`pnpm run typecheck` clean, 80/80 tests (12 new in `src/lib/money.test.ts`),
+`pnpm run build` clean. Docs: `docs/API.md`.
+
+**Remaining caveat:** the Chart of Accounts Balance column, the Dashboard
+KPIs and the statements are all USD-only by design (the per-user currency
+switcher was removed on 2026-09-11), so they are unaffected. A register
+scoped to "(all entities)" still sums a USD balance across entities — which
+is correct, and now says so when currencies are mixed.

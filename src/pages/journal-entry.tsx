@@ -24,6 +24,7 @@ import { QuickAccountDialog } from '@/components/quick-account-dialog';
 import { ResizableColGroup, ResizableHeaderCells, defaultWidths, useResizableColumns, type ResizableColumnDef } from '@/components/resizable-columns';
 import { invalidateLedgerDerivedQueries } from '@/lib/ledger-queries';
 import { MoreHorizontal, Pencil, PlusCircle, Trash2 } from 'lucide-react';
+import { BASE_CURRENCY, formatMoney, formatNative } from '@/lib/money';
 
 // Manual Journal Entry (2026-09-17). The one screen where a line hits the
 // ledger without a bank transaction behind it — corrections, accruals,
@@ -98,14 +99,10 @@ const newLine = (patch: Partial<JeLine> = {}): JeLine => ({
 });
 
 const toCents = (v: string) => Math.round((Number(v) || 0) * 100);
-const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
-const native = (cents: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
-  } catch {
-    return `${(cents / 100).toFixed(2)} ${currency}`;
-  }
-};
+// Both now go through the shared module (2026-12-21); these two only
+// convert from cents first.
+const money = (cents: number) => formatMoney(cents / 100, BASE_CURRENCY);
+const native = (cents: number, currency: string) => formatNative(cents / 100, currency);
 
 // Row actions for ONE manual journal entry (2026-11-18), grouped into a
 // single menu. Lives only on this screen: a JV is entered here, so it is

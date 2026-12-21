@@ -7,6 +7,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { entityLabel } from '@/lib/constants';
 import { naturalBalance } from '@/lib/account-balance';
+import { BASE_CURRENCY, translatedBasisNote } from '@/lib/money';
 import { showEntryMemo } from '@/lib/entry-memo';
 import { useAuth } from '@/lib/auth';
 import { useStickyState } from '@/lib/sticky-state';
@@ -29,7 +30,9 @@ const GL_COLUMNS: ResizableColumnDef[] = [
   { key: 'split', label: 'Split', width: 140 },
   { key: 'debit', label: 'Debit', width: 100, align: 'right' },
   { key: 'credit', label: 'Credit', width: 100, align: 'right' },
-  { key: 'balance', label: 'Balance', width: 110, align: 'right' },
+  // Named for the same reason as the register modal's: Debit and Credit
+  // are the amounts as entered, Balance is always the USD translation.
+  { key: 'balance', label: `Balance (${BASE_CURRENCY})`, width: 124, align: 'right' },
 ];
 const GL_DEFAULT_WIDTHS = defaultWidths(GL_COLUMNS);
 
@@ -151,6 +154,13 @@ export default function GeneralLedger() {
                     </span>
                   </div>
                   <div className="text-[11px] text-gray-400 mt-0.5">{acct.type}{acct.subType ? ` · ${acct.subType}` : ''}</div>
+                  {/* Every figure in this ledger is USD. That is only worth
+                      saying when some of it was entered in something else --
+                      a reader looking for a 10,000 AED invoice needs to know
+                      why the row reads 2,723. A USD-only ledger stays quiet. */}
+                  {translatedBasisNote(acct.lines, 'sourceCurrency') && (
+                    <div className="mt-1 text-[11px] text-amber-700" data-gl-currency-basis>{translatedBasisNote(acct.lines, 'sourceCurrency')}</div>
+                  )}
                 </div>
                 <div className="flex items-center gap-6">
                   <div className="text-right">
@@ -206,8 +216,12 @@ export default function GeneralLedger() {
                       <TableCell className="text-[12px] text-gray-600 truncate" title={splitTitle(l.splitAccounts)} data-split>
                         {splitLabel(l.splitAccounts)}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap">{money(l.debit)}</TableCell>
-                      <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap">{money(l.credit)}</TableCell>
+                      {/* Already USD: the API converts at each line's own
+                          stamped rate before sending. So these stay bare
+                          numbers -- stamping the source currency on them
+                          would label a translated figure as a native one. */}
+                      <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap" data-gl-debit>{money(l.debit)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap" data-gl-credit>{money(l.credit)}</TableCell>
                       <TableCell className={`text-right font-mono text-[13px] tabular-nums whitespace-nowrap ${naturalBalance(acct.type, l.runningBalance) < 0 ? 'text-rose-700' : 'text-gray-700'}`}>
                         {signed(naturalBalance(acct.type, l.runningBalance))}
                       </TableCell>
