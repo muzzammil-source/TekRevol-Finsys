@@ -54,7 +54,7 @@ export default function ReportsTrends() {
       <PageHeader title="Multi-Period Trends & Comparisons" description="Month-over-month revenue, expenses and net income, derived from posted GL journal entries" />
       <ReportsSubNav />
       <PageContent>
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="border border-border rounded-2xl bg-card shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <EntityBrandSelect value={entityBrand} onChange={setEntityBrand} allLabel="All Entities" />
           <div>
             <label className="text-xs font-medium mb-1 block">Start Date</label>
@@ -92,7 +92,7 @@ export default function ReportsTrends() {
           </CardContent>
         </Card>
 
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm overflow-x-auto">
+        <div className="border border-border rounded-2xl bg-card shadow-sm overflow-x-auto">
           {isLoading || !data ? (
             <div className="p-6 space-y-2">{Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-6 w-full" />)}</div>
           ) : (

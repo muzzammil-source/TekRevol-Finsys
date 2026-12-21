@@ -8,10 +8,10 @@ import React, { ReactNode } from 'react';
 
 export function PageHeader({ title, description, children }: { title: ReactNode, description?: ReactNode, children?: ReactNode }) {
   return (
-    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-6 md:px-8 pt-7 pb-5 bg-white border-b border-gray-100">
+    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-6 md:px-8 pt-7 pb-5 bg-card border-b border-border">
       <div>
-        <h1 className="text-2xl md:text-[26px] font-bold tracking-tight text-gray-900">{title}</h1>
-        {description && <p className="text-[13px] text-gray-500 mt-1">{description}</p>}
+        <h1 className="text-2xl md:text-[26px] font-bold tracking-tight text-foreground">{title}</h1>
+        {description && <p className="text-[13px] text-muted-foreground mt-1">{description}</p>}
       </div>
       {children && <div className="flex items-center gap-2">{children}</div>}
     </div>
@@ -20,7 +20,7 @@ export function PageHeader({ title, description, children }: { title: ReactNode,
 
 export function PageContent({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-[#F8FAFC] min-h-full p-6 md:p-8 space-y-6">
+    <div className="bg-muted/40 min-h-full p-6 md:p-8 space-y-6">
       {children}
     </div>
   );
@@ -29,7 +29,7 @@ export function PageContent({ children }: { children: ReactNode }) {
 // The small grey all-caps label that separates bands of content.
 export function SectionLabel({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`text-[10px] font-semibold uppercase tracking-wider text-gray-400 ${className}`}>
+    <div className={`text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70 ${className}`}>
       {children}
     </div>
   );
@@ -50,7 +50,7 @@ const ICON_BADGE: Record<string, string> = {
   amber: 'bg-amber-50 text-amber-600',
   violet: 'bg-violet-50 text-violet-600',
   rose: 'bg-rose-50 text-rose-600',
-  slate: 'bg-slate-100 text-slate-600',
+  slate: 'bg-muted text-muted-foreground',
 };
 
 // The standard white surface everything sits on. `accent` paints the 2px
@@ -67,7 +67,7 @@ export function SurfaceCard({
   padded?: boolean;
 }) {
   return (
-    <div className={`bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden ${className}`}>
+    <div className={`bg-card rounded-2xl border border-border shadow-sm overflow-hidden ${className}`}>
       {accent && <div className={`h-0.5 w-full bg-gradient-to-r ${ACCENTS[accent]}`} />}
       <div className={padded ? 'p-5' : ''}>{children}</div>
     </div>
@@ -79,14 +79,14 @@ export function SurfaceCard({
 export function DeltaPill({ value, suffix = 'vs last mo' }: { value: number | null | undefined; suffix?: string }) {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return (
-      <span className="inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">
+      <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
         — {suffix}
       </span>
     );
   }
   const up = value > 0;
   const flat = Math.abs(value) < 0.05;
-  const tone = flat ? 'bg-gray-100 text-gray-600' : up ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700';
+  const tone = flat ? 'bg-muted text-muted-foreground' : up ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700';
   const sign = flat ? '' : up ? '+' : '';
   return (
     <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${tone}`}>
@@ -122,11 +122,11 @@ export function StatCard({
           </div>
         )}
       </div>
-      <div className="mt-2 text-[26px] font-bold tracking-tight text-gray-900 tabular-nums">{value}</div>
+      <div className="mt-2 text-[26px] font-bold tracking-tight text-foreground tabular-nums">{value}</div>
       {(sublabel || delta !== undefined) && (
         <div className="mt-2 flex items-center gap-2 flex-wrap">
           {delta !== undefined && <DeltaPill value={delta} suffix={deltaSuffix} />}
-          {sublabel && <span className="text-[12px] text-gray-500">{sublabel}</span>}
+          {sublabel && <span className="text-[12px] text-muted-foreground">{sublabel}</span>}
         </div>
       )}
     </SurfaceCard>

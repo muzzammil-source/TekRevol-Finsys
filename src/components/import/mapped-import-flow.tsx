@@ -353,7 +353,7 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
                           </Select>
                         </TableCell>
                         <TableCell className="align-top font-mono text-[11px] text-muted-foreground">
-                          {chosen ? (firstValue || <span className="text-gray-300">(blank)</span>) : <span className="text-gray-300">—</span>}
+                          {chosen ? (firstValue || <span className="text-muted-foreground/50">(blank)</span>) : <span className="text-muted-foreground/50">—</span>}
                         </TableCell>
                       </TableRow>
                     );
@@ -401,7 +401,7 @@ export function MappedImportFlow({ def, onDone }: { def: ImportTypeDef; onDone?:
                         <TableCell className="font-mono text-[11px] text-muted-foreground">{rowNum}</TableCell>
                         {def.fields.map((f) => (
                           <TableCell key={f.key} className="text-xs whitespace-nowrap">
-                            {row[f.key] || <span className="text-gray-300">—</span>}
+                            {row[f.key] || <span className="text-muted-foreground/50">—</span>}
                           </TableCell>
                         ))}
                       </TableRow>

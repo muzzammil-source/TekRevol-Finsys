@@ -7,6 +7,7 @@ import {
   Landmark, List, ListChecks, LogOut, NotebookPen, Receipt, Scale, ShieldCheck, Users, Workflow,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 // Statutory / tax-accounting navigation (2026-09-11). The sidebar now
 // mirrors how a statutory accountant actually works through the books —
@@ -86,7 +87,7 @@ const navGroups = [
 ];
 
 const ROLE_CHIP: Record<string, string> = {
-  Admin: 'bg-gray-900 text-white',
+  Admin: 'bg-foreground text-background',
   Manager: 'bg-blue-100 text-blue-800',
   Bookkeeper: 'bg-emerald-100 text-emerald-800',
   Auditor: 'bg-amber-100 text-amber-800',
@@ -121,14 +122,14 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <SidebarProvider>
-      <div className="flex h-screen w-full bg-[#F8FAFC] overflow-hidden">
-        <Sidebar className="border-r border-[#E2E8F0] shadow-none bg-white">
+      <div className="flex h-screen w-full bg-muted/40 overflow-hidden">
+        <Sidebar className="border-r border-border shadow-none bg-card">
           <SidebarHeader className="px-4 py-4">
             <div className="flex items-center gap-2.5">
               <img src="/logo.png" alt="TekRevol FinSys" className="size-7 object-contain" />
               <div className="leading-tight">
-                <div className="text-[13px] font-bold tracking-tight text-gray-900">TekRevol FinSys</div>
-                <div className="text-[10px] uppercase tracking-wider text-gray-400">Finance Platform</div>
+                <div className="text-[13px] font-bold tracking-tight text-foreground">TekRevol FinSys</div>
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground/70">Finance Platform</div>
               </div>
             </div>
           </SidebarHeader>
@@ -136,7 +137,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           <SidebarContent className="px-2">
             {visibleGroups.map((group) => (
               <SidebarGroup key={group.label} className="py-1">
-                <SidebarGroupLabel className="px-2 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                <SidebarGroupLabel className="px-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
                   {group.label}
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
@@ -147,18 +148,18 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                           <SidebarMenuButton
                             disabled
                             tooltip={`${item.name} — not built yet`}
-                            className="rounded-lg text-gray-400 cursor-not-allowed hover:bg-transparent"
+                            className="rounded-lg text-muted-foreground/70 cursor-not-allowed hover:bg-transparent"
                           >
                             <item.icon className="size-4" />
                             <span className="text-[13px]">{item.name}</span>
-                            <span className="ml-auto text-[9px] font-medium uppercase tracking-wider text-gray-300">Soon</span>
+                            <span className="ml-auto text-[9px] font-medium uppercase tracking-wider text-muted-foreground/50">Soon</span>
                           </SidebarMenuButton>
                         ) : (
                           <SidebarMenuButton
                             asChild
                             isActive={activeHref === item.href}
                             tooltip={item.name}
-                            className="rounded-md text-[#475569] transition-colors hover:bg-[#F1F5F9] hover:text-[#0F172A] data-[active=true]:bg-[#F1F5F9] data-[active=true]:text-[#0F172A] data-[active=true]:font-medium data-[active=true]:shadow-[inset_2px_0_0_#0F172A]"
+                            className="rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[active=true]:bg-muted data-[active=true]:text-foreground data-[active=true]:font-medium data-[active=true]:shadow-[inset_2px_0_0_#0F172A]"
                           >
                             <Link href={item.href} className="flex items-center gap-2.5">
                               <item.icon className="size-4" />
@@ -174,22 +175,25 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             ))}
           </SidebarContent>
 
-          <SidebarFooter className="p-3">
+          <SidebarFooter className="p-3 space-y-2">
+            {/* Day / Night, above the user row. The sidebar is the only
+                surface on every screen, so the switcher lives here. */}
+            <ThemeToggle />
             {/* Signed-in user, role and sign out. */}
-            <div className="flex items-center gap-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-2.5" data-current-user={user.email}>
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-[#0F172A] text-[11px] font-bold text-white">
+            <div className="flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 p-2.5" data-current-user={user.email}>
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-foreground text-[11px] font-bold text-background">
                 {initials(user.fullName)}
               </div>
               <div className="min-w-0 flex-1 leading-tight">
-                <div className="truncate text-[12px] font-semibold text-gray-900" title={user.email}>{user.fullName}</div>
-                <span className={`mt-0.5 inline-block rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide ${ROLE_CHIP[user.role] || 'bg-gray-100 text-gray-600'}`} data-current-role={user.role}>
+                <div className="truncate text-[12px] font-semibold text-foreground" title={user.email}>{user.fullName}</div>
+                <span className={`mt-0.5 inline-block rounded px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide ${ROLE_CHIP[user.role] || 'bg-muted text-muted-foreground'}`} data-current-role={user.role}>
                   {user.role}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => logout()}
-                className="shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-900"
+                className="shrink-0 rounded-md p-1.5 text-muted-foreground/70 hover:bg-muted hover:text-foreground"
                 title="Sign out"
                 aria-label="Sign out"
               >

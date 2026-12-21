@@ -28,7 +28,7 @@ const BUCKETS: { key: keyof AgingBuckets; label: string }[] = [
 ];
 
 function money(n: number) {
-  if (!n) return <span className="text-gray-300">—</span>;
+  if (!n) return <span className="text-muted-foreground/50">—</span>;
   return new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
@@ -116,7 +116,7 @@ export default function ReportsAging() {
       <PageContent>
         {controlAccounts.length === 0 ? (
           <SurfaceCard>
-            <div className="py-10 text-center text-[13px] text-gray-400">
+            <div className="py-10 text-center text-[13px] text-muted-foreground/70">
               No receivable or payable control account exists yet — create one in the Chart of Accounts.
             </div>
           </SurfaceCard>
@@ -134,20 +134,20 @@ export default function ReportsAging() {
             )}
 
             <SurfaceCard padded={false}>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
                 <div>
-                  <div className="text-[14px] font-semibold text-gray-900">
-                    <span className="font-mono text-gray-400 mr-2">{data?.account?.code}</span>
+                  <div className="text-[14px] font-semibold text-foreground">
+                    <span className="font-mono text-muted-foreground/70 mr-2">{data?.account?.code}</span>
                     {data?.account?.name}
                   </div>
-                  <div className="text-[11px] text-gray-400 mt-0.5">
+                  <div className="text-[11px] text-muted-foreground/70 mt-0.5">
                     {isReceivable ? 'Receivable from customers' : 'Payable to vendors'} · aged from the transaction date
                     {data?.netTermsDays ? ` plus ${data.netTermsDays} days` : ''} · as of {data?.asOfDate}
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Total Open</div>
-                  <div className="text-[15px] font-bold font-mono tabular-nums text-gray-900" data-aging-total>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Total Open</div>
+                  <div className="text-[15px] font-bold font-mono tabular-nums text-foreground" data-aging-total>
                     {new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(data?.itemsTotalUSD || 0)}
                   </div>
                 </div>
@@ -167,14 +167,14 @@ export default function ReportsAging() {
                   <TableBody>
                     {items.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={BUCKETS.length + 2} className="py-8 text-center text-[13px] text-gray-400">
+                        <TableCell colSpan={BUCKETS.length + 2} className="py-8 text-center text-[13px] text-muted-foreground/70">
                           Nothing outstanding on this account as of {data?.asOfDate}
                         </TableCell>
                       </TableRow>
                     ) : (
                       items.map((item) => (
-                        <TableRow key={String(item.contactId)} className="hover:bg-gray-50/60">
-                          <TableCell className="text-[13px] text-gray-900">
+                        <TableRow key={String(item.contactId)} className="hover:bg-muted/40/60">
+                          <TableCell className="text-[13px] text-foreground">
                             {item.contactName}
                             {item.contactId === null && (
                               <span className="ml-1.5 text-[10px] text-amber-700">untagged</span>
@@ -183,13 +183,13 @@ export default function ReportsAging() {
                           {BUCKETS.map((b) => (
                             <TableCell
                               key={b.key}
-                              className={`text-right font-mono text-[13px] tabular-nums ${b.key === 'd90_plus' && item.aging[b.key] ? 'text-rose-700 font-medium' : 'text-gray-700'}`}
+                              className={`text-right font-mono text-[13px] tabular-nums ${b.key === 'd90_plus' && item.aging[b.key] ? 'text-rose-700 font-medium' : 'text-foreground/80'}`}
                               data-bucket={b.key}
                             >
                               {money(item.aging[b.key])}
                             </TableCell>
                           ))}
-                          <TableCell className="text-right font-mono text-[13px] font-semibold tabular-nums text-gray-900">
+                          <TableCell className="text-right font-mono text-[13px] font-semibold tabular-nums text-foreground">
                             {money(item.balanceUSD)}
                           </TableCell>
                         </TableRow>
@@ -198,14 +198,14 @@ export default function ReportsAging() {
                   </TableBody>
                   {items.length > 0 && (
                     <tfoot>
-                      <TableRow className="border-t bg-gray-50/60 hover:bg-gray-50/60">
-                        <TableCell className="text-[13px] font-semibold text-gray-900">Total</TableCell>
+                      <TableRow className="border-t bg-muted/40/60 hover:bg-muted/40/60">
+                        <TableCell className="text-[13px] font-semibold text-foreground">Total</TableCell>
                         {BUCKETS.map((b) => (
-                          <TableCell key={b.key} className="text-right font-mono text-[13px] font-semibold tabular-nums text-gray-900" data-total-bucket={b.key}>
+                          <TableCell key={b.key} className="text-right font-mono text-[13px] font-semibold tabular-nums text-foreground" data-total-bucket={b.key}>
                             {money(data?.agingTotals?.[b.key] || 0)}
                           </TableCell>
                         ))}
-                        <TableCell className="text-right font-mono text-[13px] font-bold tabular-nums text-gray-900">
+                        <TableCell className="text-right font-mono text-[13px] font-bold tabular-nums text-foreground">
                           {money(data?.itemsTotalUSD || 0)}
                         </TableCell>
                       </TableRow>
@@ -215,7 +215,7 @@ export default function ReportsAging() {
               </div>
             </SurfaceCard>
 
-            <p className="text-[11px] text-gray-400">
+            <p className="text-[11px] text-muted-foreground/70">
               Payments are applied to the oldest open charge first. Balances without a customer or vendor tag appear as
               "Unassigned" — tag them on the originating entry to age them properly.
             </p>

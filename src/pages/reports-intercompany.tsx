@@ -46,7 +46,7 @@ export default function ReportsIntercompany() {
           <SurfaceCard><Skeleton className="h-32 w-full" /></SurfaceCard>
         ) : entities.length === 0 || (data?.cells.length ?? 0) === 0 ? (
           <SurfaceCard>
-            <div className="py-10 text-center text-[13px] text-gray-400">
+            <div className="py-10 text-center text-[13px] text-muted-foreground/70">
               No intercompany positions as of {asOfDate}. These appear once one entity pays for another.
             </div>
           </SurfaceCard>
@@ -78,9 +78,9 @@ export default function ReportsIntercompany() {
             )}
 
             <SurfaceCard padded={false}>
-              <div className="border-b border-gray-100 px-5 py-3.5">
-                <div className="text-[14px] font-semibold text-gray-900">Owner × Counterparty</div>
-                <div className="mt-0.5 text-[11px] text-gray-400">
+              <div className="border-b border-border px-5 py-3.5">
+                <div className="text-[14px] font-semibold text-foreground">Owner × Counterparty</div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground/70">
                   Positive = the row entity is owed by the column entity. Negative = the row entity owes it.
                 </div>
               </div>
@@ -97,20 +97,20 @@ export default function ReportsIntercompany() {
                   </TableHeader>
                   <TableBody>
                     {entities.map((owner) => (
-                      <TableRow key={owner.id} className="hover:bg-gray-50/60">
-                        <TableCell className="text-[13px] font-medium text-gray-900">{entityLabel(owner.name)}</TableCell>
+                      <TableRow key={owner.id} className="hover:bg-muted/40/60">
+                        <TableCell className="text-[13px] font-medium text-foreground">{entityLabel(owner.name)}</TableCell>
                         {entities.map((counterparty) => {
                           if (owner.id === counterparty.id) {
-                            return <TableCell key={counterparty.id} className="bg-gray-50/60 text-center text-gray-300">·</TableCell>;
+                            return <TableCell key={counterparty.id} className="bg-muted/40/60 text-center text-muted-foreground/50">·</TableCell>;
                           }
                           const cell = cellFor(owner.id, counterparty.id);
                           if (!cell) {
-                            return <TableCell key={counterparty.id} className="text-right text-gray-300">—</TableCell>;
+                            return <TableCell key={counterparty.id} className="text-right text-muted-foreground/50">—</TableCell>;
                           }
                           return (
                             <TableCell
                               key={counterparty.id}
-                              className={`text-right font-mono text-[13px] tabular-nums ${cell.netUSD < 0 ? 'text-rose-700' : 'text-gray-900'}`}
+                              className={`text-right font-mono text-[13px] tabular-nums ${cell.netUSD < 0 ? 'text-rose-700' : 'text-foreground'}`}
                               title={cell.accounts.map((a) => `${a.code} ${a.name}: ${money(a.balanceUSD)}`).join('\n')}
                               data-cell={`${owner.id}:${counterparty.id}`}
                             >
@@ -121,7 +121,7 @@ export default function ReportsIntercompany() {
                             </TableCell>
                           );
                         })}
-                        <TableCell className={`text-right font-mono text-[13px] font-semibold tabular-nums ${rowTotal(owner.id) < 0 ? 'text-rose-700' : 'text-gray-900'}`}>
+                        <TableCell className={`text-right font-mono text-[13px] font-semibold tabular-nums ${rowTotal(owner.id) < 0 ? 'text-rose-700' : 'text-foreground'}`}>
                           {money(rowTotal(owner.id))}
                         </TableCell>
                       </TableRow>
@@ -132,7 +132,7 @@ export default function ReportsIntercompany() {
             </SurfaceCard>
 
             <SurfaceCard padded={false}>
-              <div className="border-b border-gray-100 px-5 py-3.5 text-[14px] font-semibold text-gray-900">Positions in detail</div>
+              <div className="border-b border-border px-5 py-3.5 text-[14px] font-semibold text-foreground">Positions in detail</div>
               <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
@@ -147,15 +147,15 @@ export default function ReportsIntercompany() {
                   </TableHeader>
                   <TableBody>
                     {data?.cells.map((c) => (
-                      <TableRow key={`${c.ownerEntityId}-${c.counterpartyEntityId}`} className="hover:bg-gray-50/60">
-                        <TableCell className="text-[13px] text-gray-900">{entityLabel(c.ownerName)}</TableCell>
-                        <TableCell className="text-[13px] text-gray-700">{entityLabel(c.counterpartyName)}</TableCell>
-                        <TableCell className="text-[12px] text-gray-500">
+                      <TableRow key={`${c.ownerEntityId}-${c.counterpartyEntityId}`} className="hover:bg-muted/40/60">
+                        <TableCell className="text-[13px] text-foreground">{entityLabel(c.ownerName)}</TableCell>
+                        <TableCell className="text-[13px] text-foreground/80">{entityLabel(c.counterpartyName)}</TableCell>
+                        <TableCell className="text-[12px] text-muted-foreground">
                           {c.accounts.map((a) => `${a.code} ${a.name}`).join(', ') || '—'}
                         </TableCell>
-                        <TableCell className="text-right font-mono text-[13px] tabular-nums">{c.receivableUSD ? money(c.receivableUSD) : <span className="text-gray-300">—</span>}</TableCell>
-                        <TableCell className="text-right font-mono text-[13px] tabular-nums">{c.payableUSD ? money(c.payableUSD) : <span className="text-gray-300">—</span>}</TableCell>
-                        <TableCell className={`text-right font-mono text-[13px] tabular-nums ${c.reciprocal ? 'text-gray-500' : 'text-amber-700 font-medium'}`}>
+                        <TableCell className="text-right font-mono text-[13px] tabular-nums">{c.receivableUSD ? money(c.receivableUSD) : <span className="text-muted-foreground/50">—</span>}</TableCell>
+                        <TableCell className="text-right font-mono text-[13px] tabular-nums">{c.payableUSD ? money(c.payableUSD) : <span className="text-muted-foreground/50">—</span>}</TableCell>
+                        <TableCell className={`text-right font-mono text-[13px] tabular-nums ${c.reciprocal ? 'text-muted-foreground' : 'text-amber-700 font-medium'}`}>
                           {money(c.mirrorNetUSD)}
                         </TableCell>
                       </TableRow>

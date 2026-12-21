@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine,
+  ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { format, parseISO, subDays, subMonths, subYears } from 'date-fns';
 import { useCashFlowTrend, useTrends } from '@workspace/api-client-react';
@@ -8,6 +9,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { entityLabel } from '@/lib/constants';
+import { signedDomain, signedTicks, visibleValues } from '@/lib/chart-scale';
+import { useTheme } from '@/lib/theme';
 
 // Dashboard charts (2026-09-18). Both read the same derived report endpoints
 // the statements use — nothing here holds its own figures.
@@ -21,8 +24,24 @@ import { entityLabel } from '@/lib/constants';
 const IN = '#10B981';
 const OUT = '#F43F5E';
 const NET = '#3B82F6';
-const GRID = '#E2E8F0';
-const AXIS = '#64748B';
+// A month that lost money is drawn in the expense colour rather than the
+// profit blue. The bar already points downwards, but colour carries the
+// sign at a glance and survives a small chart where the direction does not.
+const LOSS = '#E11D48';
+// Chart furniture is theme-dependent: an #E2E8F0 gridline is invisible on
+// a dark card, and a #64748B axis label is barely legible there. The data
+// colours above are NOT switched -- emerald/rose/blue carry meaning and
+// read on both canvases -- only the grid, axis and baseline are.
+const CHROME = {
+  light: { grid: '#E2E8F0', axis: '#64748B', zero: '#94A3B8', cursor: 'rgba(148,163,184,0.12)' },
+  dark: { grid: '#1E293B', axis: '#94A3B8', zero: '#64748B', cursor: 'rgba(148,163,184,0.10)' },
+} as const;
+
+/** Grid / axis / baseline colours for the theme currently painted. */
+function useChartChrome() {
+  const { resolved } = useTheme();
+  return CHROME[resolved] ?? CHROME.light;
+}
 
 const money = (amount: number, currency: string, decimals = 0) => {
   try {
@@ -70,6 +89,15 @@ function GlassTooltip({ title, rows, currency }: { title: string; rows: { label:
   );
 }
 
+// The three Monthly Performance measures, in draw order. One list drives
+// the legend, the bars, the axis domain and the tooltip rows, so they
+// cannot drift apart.
+const SERIES = [
+  { key: 'revenue', label: 'Revenue', color: IN },
+  { key: 'expenses', label: 'Expense', color: OUT },
+  { key: 'netIncome', label: 'Net Profit / Loss', color: NET },
+] as const;
+
 const RANGES = [
   { key: '3M', label: '3M', months: 3 },
   { key: '6M', label: '6M', months: 6 },
@@ -78,6 +106,7 @@ const RANGES = [
 type RangeKey = typeof RANGES[number]['key'];
 
 export function CashFlowTrendCard({ entityId, currency, asOfDate }: { entityId?: number; currency: string; asOfDate: string }) {
+  const chrome = useChartChrome();
   const [range, setRange] = useState<RangeKey>('6M');
   const startDate = useMemo(() => {
     const months = RANGES.find((r) => r.key === range)!.months;
@@ -139,11 +168,11 @@ export function CashFlowTrendCard({ entityId, currency, asOfDate }: { entityId?:
                   <stop offset="100%" stopColor={OUT} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={{ stroke: GRID }} minTickGap={16} />
-              <YAxis tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={52} tickFormatter={compact} />
+              <CartesianGrid strokeDasharray="3 3" stroke={chrome.grid} vertical={false} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={{ stroke: chrome.grid }} minTickGap={16} />
+              <YAxis tick={{ fontSize: 11, fill: chrome.axis }} tickLine={false} axisLine={false} width={52} tickFormatter={compact} />
               <Tooltip
-                cursor={{ stroke: GRID }}
+                cursor={{ stroke: chrome.grid }}
                 content={({ active, payload, label }) => {
                   if (!active || !payload?.length) return null;
                   const p = payload[0].payload as any;
@@ -195,6 +224,7 @@ export function MonthlyPerformanceCard({
   asOfDate: string;
   allowConsolidated: boolean;
 }) {
+  const chrome = useChartChrome();
   const currency = currencyOf(entityId);
   // Jan–Dec of the year being viewed, so the twelve bars are a calendar year
   // rather than a rolling window.
@@ -223,17 +253,63 @@ export function MonthlyPerformanceCard({
   }, [data, year]);
   const hasActivity = series.some((p) => p.revenue !== 0 || p.expenses !== 0);
 
+  // Legend toggles (2026-12-21). Clicking a legend item hides that series.
+  // Kept as a Set of dataKeys so the same state drives the <Bar hide>, the
+  // axis domain and the tooltip rows — one source, no chance of a hidden
+  // bar still appearing in the tooltip.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = (key: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      // Refuse to hide the last visible series: an empty chart is not a
+      // state worth being able to reach by clicking.
+      if (next.has(key)) next.delete(key);
+      else if (next.size < SERIES.length - 1) next.add(key);
+      return next;
+    });
+
+  // The axis is computed from the visible series only, and always contains
+  // zero so the net bar is read against a real baseline.
+  // Domain and ticks come from the same computation, so the axis bounds and
+  // its labels cannot disagree.
+  const { domain, ticks } = useMemo(() => {
+    const values = visibleValues(series, SERIES.map((x) => x.key), hidden);
+    return { domain: signedDomain(values), ticks: signedTicks(values) };
+  }, [series, hidden]);
+
   return (
     <Card className="flex h-full flex-col border-border shadow-sm" data-chart="monthly-performance">
       <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-2">
         <div>
           <CardTitle className="text-sm font-semibold">Monthly Performance</CardTitle>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">{year} · revenue, expenses and net profit by month — in {currency}</p>
-          {/* Legend at the top of the card, as the brief asks. */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground" data-performance-legend>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: IN }} /> Revenue</span>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: OUT }} /> Expense</span>
-            <span className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: NET }} /> Net Profit</span>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {year} · revenue and expense side by side, net profit/loss against the zero line — in {currency}
+          </p>
+          {/* Clickable legend: each item toggles its series. */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1" data-performance-legend>
+            {SERIES.map((sx) => {
+              const off = hidden.has(sx.key);
+              return (
+                <button
+                  key={sx.key}
+                  type="button"
+                  onClick={() => toggle(sx.key)}
+                  aria-pressed={!off}
+                  data-series={sx.key}
+                  data-series-hidden={off || undefined}
+                  title={off ? `Show ${sx.label}` : `Hide ${sx.label}`}
+                  className={`flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] transition-colors hover:bg-muted ${
+                    off ? 'text-muted-foreground/50' : 'text-muted-foreground'
+                  }`}
+                >
+                  <span
+                    className="size-2 rounded-sm transition-opacity"
+                    style={{ background: sx.color, opacity: off ? 0.25 : 1 }}
+                  />
+                  <span className={off ? 'line-through' : undefined}>{sx.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="w-[190px] shrink-0">
@@ -260,37 +336,81 @@ export function MonthlyPerformanceCard({
             No posted revenue or expenses in {year}
           </div>
         ) : (
+          // Grouped, not stacked (2026-12-21). These three are separate
+          // measures, not parts of a whole -- net profit IS revenue minus
+          // expenses, so stacking them added a total height that meant
+          // nothing, and a loss had nowhere to go but upwards. Side by side
+          // above zero, with net free to cross the baseline.
           <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={series} margin={{ top: 8, right: 12, left: 4, bottom: 0 }} barCategoryGap="28%">
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={{ stroke: GRID }} minTickGap={8} />
-              <YAxis tick={{ fontSize: 11, fill: AXIS }} tickLine={false} axisLine={false} width={52} tickFormatter={compact} />
+            {/* Tight gaps on purpose: grouping puts THREE bars in each month
+                  where the old stacked chart had one, so 36 bars share the
+                  width 12 used to. At the generous spacing a stacked chart
+                  can afford, each bar came out 2px wide. */}
+              <BarChart data={series} margin={{ top: 8, right: 12, left: 4, bottom: 0 }} barCategoryGap="8%" barGap={1}>
+              <CartesianGrid strokeDasharray="3 3" stroke={chrome.grid} vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: chrome.axis }}
+                tickLine={false}
+                axisLine={{ stroke: chrome.grid }}
+                minTickGap={8}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: chrome.axis }}
+                tickLine={false}
+                axisLine={false}
+                width={56}
+                tickFormatter={compact}
+                domain={domain}
+                ticks={ticks}
+                allowDataOverflow={false}
+              />
               <Tooltip
-                cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                cursor={{ fill: chrome.cursor }}
                 content={({ active, payload, label }) => {
                   if (!active || !payload?.length) return null;
                   const p = payload[0].payload as any;
-                  return (
-                    <GlassTooltip
-                      title={String(label)}
-                      currency={currency}
-                      rows={[
-                        { label: 'Revenue', value: p.revenue, color: IN },
-                        { label: 'Expense', value: p.expenses, color: OUT },
-                        { label: 'Net Profit', value: p.netIncome, color: NET },
-                      ]}
-                    />
-                  );
+                  // Only the series actually on screen, so the tooltip never
+                  // reports a figure the reader has switched off.
+                  const rows = SERIES.filter((sx) => !hidden.has(sx.key)).map((sx) => ({
+                    label: sx.key === 'netIncome' && p.netIncome < 0 ? 'Net Loss' : sx.label,
+                    value: p[sx.key] ?? 0,
+                    color: sx.key === 'netIncome' && p.netIncome < 0 ? LOSS : sx.color,
+                  }));
+                  return <GlassTooltip title={String(label)} currency={currency} rows={rows} />;
                 }}
               />
-              {/* One bar per month, split into three segments. Note that the
-                  segments are three separate measures, not parts of a whole:
-                  net profit is already revenue minus expenses, so the bar's
-                  total height is not a meaningful figure — the tooltip gives
-                  each exact amount. */}
-              <Bar dataKey="revenue" name="Revenue" stackId="month" fill={IN} isAnimationActive={false} />
-              <Bar dataKey="expenses" name="Expense" stackId="month" fill={OUT} isAnimationActive={false} />
-              <Bar dataKey="netIncome" name="Net Profit" stackId="month" fill={NET} radius={[4, 4, 0, 0]} isAnimationActive={false} />
+              {/* The baseline the net bar is read against. Drawn after the
+                  grid and before the bars so it sits above the gridlines but
+                  under the data. */}
+              <ReferenceLine y={0} stroke={chrome.zero} strokeDasharray="4 4" strokeWidth={1.5} ifOverflow="extendDomain" />
+              <Bar
+                dataKey="revenue"
+                name="Revenue"
+                fill={IN}
+                hide={hidden.has('revenue')}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="expenses"
+                name="Expense"
+                fill={OUT}
+                hide={hidden.has('expenses')}
+                isAnimationActive={false}
+              />
+              {/* Signed: Recharts draws a negative value downwards from the
+                  zero line on its own. The per-cell colour carries the sign
+                  as well as the direction. */}
+              <Bar
+                dataKey="netIncome"
+                name="Net Profit / Loss"
+                hide={hidden.has('netIncome')}
+                isAnimationActive={false}
+              >
+                {series.map((p) => (
+                  <Cell key={p.month} fill={p.netIncome < 0 ? LOSS : NET} data-net-sign={p.netIncome < 0 ? 'loss' : 'profit'} />
+                ))}
+              </Bar>
             </BarChart>
           </ResponsiveContainer>
         )}

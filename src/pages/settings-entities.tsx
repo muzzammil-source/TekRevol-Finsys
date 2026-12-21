@@ -137,15 +137,15 @@ export default function SettingsEntities() {
         <SurfaceCard padded={false}>
           <Table>
             <TableHeader>
-              <TableRow className="bg-gray-50/80 hover:bg-gray-50/80">
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Entity</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Country</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Functional Currency</TableHead>
+              <TableRow className="bg-muted/40/80 hover:bg-muted/40/80">
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Entity</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Country</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Functional Currency</TableHead>
                 {/* Brand and Entity are one concept here (one same-named
                     brand per entity), so this column shows the posting
                     tag rather than a second, differently-named thing. */}
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Posting Tag</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 text-right">Bank Accounts (COA)</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Posting Tag</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70 text-right">Bank Accounts (COA)</TableHead>
                 <TableHead className="w-[90px]" />
               </TableRow>
             </TableHeader>
@@ -159,22 +159,22 @@ export default function SettingsEntities() {
               ) : entityList.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={6} className="py-10 text-center">
-                    <div className="text-[14px] font-semibold text-gray-900">No entities yet</div>
-                    <div className="mt-1 text-[13px] text-gray-500">
+                    <div className="text-[14px] font-semibold text-foreground">No entities yet</div>
+                    <div className="mt-1 text-[13px] text-muted-foreground">
                       Create the first legal entity to start keeping books. Journal entries and bank accounts are keyed to one.
                     </div>
                   </TableCell>
                 </TableRow>
               ) : (
                 entityList.map((e) => (
-                  <TableRow key={e.id} className="group hover:bg-gray-50/60">
-                    <TableCell className="text-[13px] font-medium text-gray-900">{e.name}</TableCell>
-                    <TableCell className="text-[13px] text-gray-600">{e.country || '—'}</TableCell>
-                    <TableCell className="font-mono text-xs text-gray-600">{e.functionalCurrency}</TableCell>
+                  <TableRow key={e.id} className="group hover:bg-muted/40/60">
+                    <TableCell className="text-[13px] font-medium text-foreground">{e.name}</TableCell>
+                    <TableCell className="text-[13px] text-muted-foreground">{e.country || '—'}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{e.functionalCurrency}</TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1">
                         {brandList.filter((b) => b.entityId === e.id).map((b) => (
-                          <Badge key={b.id} variant="outline" className="border-transparent bg-gray-100 text-gray-600 text-[10px] font-medium">
+                          <Badge key={b.id} variant="outline" className="border-transparent bg-muted text-muted-foreground text-[10px] font-medium">
                             {b.name}
                           </Badge>
                         ))}
@@ -185,7 +185,7 @@ export default function SettingsEntities() {
                         Banking hub renders one-for-one. Counting
                         bank_accounts feed rows here reported 0 until a
                         statement had been uploaded. */}
-                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-gray-600">
+                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-muted-foreground">
                       {e.bankAccountCount ?? 0}
                     </TableCell>
                     <TableCell>
@@ -205,10 +205,10 @@ export default function SettingsEntities() {
           </Table>
         </SurfaceCard>
 
-        <p className="text-[13px] text-gray-500 max-w-2xl">
+        <p className="text-[13px] text-muted-foreground max-w-2xl">
           An entity can only be deleted while it has no journal entries and no bank accounts — deleting one never
           deletes its books. Exchange rates used to translate foreign-currency bank activity into USD are managed
-          under <span className="font-medium text-gray-700">Settings → Currency</span>.
+          under <span className="font-medium text-foreground/80">Settings → Currency</span>.
         </p>
       </PageContent>
 

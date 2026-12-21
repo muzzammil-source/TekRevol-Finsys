@@ -174,7 +174,7 @@ function BankAccountCard({
       <div className="flex items-center justify-between gap-2">
         <Badge
           variant="outline"
-          className={`h-5 min-w-0 truncate rounded px-1.5 py-0 text-[10px] font-medium ${entityName ? 'border-transparent bg-muted text-slate-700' : 'border-border bg-transparent text-muted-foreground'}`}
+          className={`h-5 min-w-0 truncate rounded px-1.5 py-0 text-[10px] font-medium ${entityName ? 'border-transparent bg-muted text-foreground/80' : 'border-border bg-transparent text-muted-foreground'}`}
         >
           {entityName ? entityLabel(entityName) : 'Shared'}
         </Badge>
@@ -457,7 +457,7 @@ function UploadStatementModal({
                     {entities.map((e) => <SelectItem key={e.id} value={String(e.id)}>{entityLabel(e.name)}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <p className="text-[11px] text-gray-500 mt-1">
+                <p className="text-[11px] text-muted-foreground mt-1">
                   “{selectedCard?.name}” isn’t scoped to an entity in the Chart of Accounts, and every posted entry must belong to one.
                 </p>
               </div>
@@ -2447,9 +2447,9 @@ export default function BankTransactionsHub() {
             {bankAccountsLoading ? (
               Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="w-[232px] aspect-[4/3] rounded-lg" />)
             ) : bankCards.length === 0 ? (
-              <div className="w-full rounded-lg border border-dashed border-gray-200 bg-white/60 px-6 py-10 text-center">
-                <div className="text-[14px] font-semibold text-gray-900">No Connected Accounts</div>
-                <div className="mt-1 text-[13px] text-gray-500">
+              <div className="w-full rounded-lg border border-dashed border-border bg-card/60 px-6 py-10 text-center">
+                <div className="text-[14px] font-semibold text-foreground">No Connected Accounts</div>
+                <div className="mt-1 text-[13px] text-muted-foreground">
                   Click “Connect Bank” for a live Plaid feed, or add an Asset account with sub-type “Bank” in the
                   Chart of Accounts to track one by CSV statement.
                 </div>
@@ -2481,9 +2481,9 @@ export default function BankTransactionsHub() {
           <div className="mb-2.5 flex items-center gap-2 flex-wrap">
             <SectionLabel>Transaction Feed</SectionLabel>
             {selectedCard && (
-              <span className="text-[11px] text-gray-500">
-                showing <span className="font-medium text-gray-900">{selectedCard.name}</span>
-                <span className="font-mono text-gray-400"> ({selectedCard.code})</span> only
+              <span className="text-[11px] text-muted-foreground">
+                showing <span className="font-medium text-foreground">{selectedCard.name}</span>
+                <span className="font-mono text-muted-foreground/70"> ({selectedCard.code})</span> only
               </span>
             )}
           </div>

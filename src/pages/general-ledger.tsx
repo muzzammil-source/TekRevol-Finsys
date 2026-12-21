@@ -47,9 +47,9 @@ const TRANSACTION_TYPE_LABELS: Record<string, string> = {
 type SplitAccount = { accountId: number; code: string; name: string };
 
 function splitLabel(splits: SplitAccount[] = []) {
-  if (splits.length === 0) return <span className="text-gray-300">—</span>;
+  if (splits.length === 0) return <span className="text-muted-foreground/50">—</span>;
   if (splits.length === 1) return splits[0].name;
-  return <span className="font-medium text-gray-500">-SPLIT-</span>;
+  return <span className="font-medium text-muted-foreground">-SPLIT-</span>;
 }
 
 function splitTitle(splits: SplitAccount[] = []) {
@@ -130,30 +130,30 @@ export default function GeneralLedger() {
           <SurfaceCard><Skeleton className="h-32 w-full" /></SurfaceCard>
         ) : accounts.length === 0 ? (
           <SurfaceCard>
-            <div className="py-10 text-center text-[13px] text-gray-400">
+            <div className="py-10 text-center text-[13px] text-muted-foreground/70">
               No posted activity between {startDate} and {endDate}
             </div>
           </SurfaceCard>
         ) : (
           accounts.map((acct) => (
             <SurfaceCard key={acct.accountId} padded={false}>
-              <div className="flex items-center justify-between gap-4 flex-wrap border-b border-gray-100 px-5 py-3.5">
+              <div className="flex items-center justify-between gap-4 flex-wrap border-b border-border px-5 py-3.5">
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-gray-900">
+                  <div className="flex flex-wrap items-center gap-2 text-[14px] font-semibold text-foreground">
                     <span>
-                      <span className="font-mono text-gray-400 mr-2">{acct.code}</span>
+                      <span className="font-mono text-muted-foreground/70 mr-2">{acct.code}</span>
                       {acct.name}
                     </span>
                     {/* Whose books this head belongs to — a Shared head is
                         posted to by every entity. */}
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${acct.entityId ? 'bg-slate-100 text-slate-700' : 'border border-border text-muted-foreground'}`}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${acct.entityId ? 'bg-muted text-foreground/80' : 'border border-border text-muted-foreground'}`}
                       data-gl-entity-badge={acct.entityId ?? 'shared'}
                     >
                       {acct.entityId ? entityLabel(entityById.get(acct.entityId)?.name || `Entity ${acct.entityId}`) : 'Shared / Global'}
                     </span>
                   </div>
-                  <div className="text-[11px] text-gray-400 mt-0.5">{acct.type}{acct.subType ? ` · ${acct.subType}` : ''}</div>
+                  <div className="text-[11px] text-muted-foreground/70 mt-0.5">{acct.type}{acct.subType ? ` · ${acct.subType}` : ''}</div>
                   {/* Every figure in this ledger is USD. That is only worth
                       saying when some of it was entered in something else --
                       a reader looking for a 10,000 AED invoice needs to know
@@ -164,12 +164,12 @@ export default function GeneralLedger() {
                 </div>
                 <div className="flex items-center gap-6">
                   <div className="text-right">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Opening</div>
-                    <div className="text-[13px] font-mono tabular-nums text-gray-600">{signed(naturalBalance(acct.type, acct.openingBalance))}</div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Opening</div>
+                    <div className="text-[13px] font-mono tabular-nums text-muted-foreground">{signed(naturalBalance(acct.type, acct.openingBalance))}</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Closing</div>
-                    <div className={`text-[15px] font-bold font-mono tabular-nums ${naturalBalance(acct.type, acct.closingBalance) < 0 ? 'text-rose-700' : 'text-gray-900'}`}>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Closing</div>
+                    <div className={`text-[15px] font-bold font-mono tabular-nums ${naturalBalance(acct.type, acct.closingBalance) < 0 ? 'text-rose-700' : 'text-foreground'}`}>
                       {signed(naturalBalance(acct.type, acct.closingBalance))}
                     </div>
                   </div>
@@ -189,23 +189,23 @@ export default function GeneralLedger() {
                   </TableHeader>
                   <TableBody>
                     {acct.lines.map((l: any) => (
-                    <TableRow key={l.lineId} className="hover:bg-gray-50/60">
-                      <TableCell className="font-mono text-xs text-gray-500 whitespace-nowrap">{l.transactionDate}</TableCell>
-                      <TableCell className="text-[11px] text-gray-500 truncate" title={l.transactionType}>
+                    <TableRow key={l.lineId} className="hover:bg-muted/40/60">
+                      <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">{l.transactionDate}</TableCell>
+                      <TableCell className="text-[11px] text-muted-foreground truncate" title={l.transactionType}>
                         {TRANSACTION_TYPE_LABELS[l.transactionType] ?? l.transactionType}
                       </TableCell>
-                      <TableCell className="font-mono text-xs text-gray-500 whitespace-nowrap truncate">{l.entryNumber}</TableCell>
-                      <TableCell className="text-[12px] text-gray-700 truncate" title={l.contactName ? `${l.contactType}: ${l.contactName}` : ''} data-contact={l.contactName || undefined}>
-                        {l.contactName || <span className="text-gray-300">—</span>}
+                      <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap truncate">{l.entryNumber}</TableCell>
+                      <TableCell className="text-[12px] text-foreground/80 truncate" title={l.contactName ? `${l.contactType}: ${l.contactName}` : ''} data-contact={l.contactName || undefined}>
+                        {l.contactName || <span className="text-muted-foreground/50">—</span>}
                       </TableCell>
-                      <TableCell className="min-w-0 text-[13px] text-gray-900">
+                      <TableCell className="min-w-0 text-[13px] text-foreground">
                         <div className="truncate" title={l.description}>{l.description}</div>
                         {/* The entry's own header memo, when the line carries
                             a different one — the audit trail shows both.
                             Skipped when one already repeats the other (bank
                             postings copy the statement text into the memo). */}
                         {showEntryMemo(l.lineMemo, l.entryDescription) && (
-                          <div className="truncate text-[11px] text-gray-400" title={l.entryDescription} data-entry-memo>
+                          <div className="truncate text-[11px] text-muted-foreground/70" title={l.entryDescription} data-entry-memo>
                             Entry: {l.entryDescription}
                           </div>
                         )}
@@ -213,7 +213,7 @@ export default function GeneralLedger() {
                       {/* The other side of the entry. More than one and this
                           reads "-SPLIT-", as QuickBooks does — the detail is
                           in the tooltip and on the entry itself. */}
-                      <TableCell className="text-[12px] text-gray-600 truncate" title={splitTitle(l.splitAccounts)} data-split>
+                      <TableCell className="text-[12px] text-muted-foreground truncate" title={splitTitle(l.splitAccounts)} data-split>
                         {splitLabel(l.splitAccounts)}
                       </TableCell>
                       {/* Already USD: the API converts at each line's own
@@ -222,7 +222,7 @@ export default function GeneralLedger() {
                           would label a translated figure as a native one. */}
                       <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap" data-gl-debit>{money(l.debit)}</TableCell>
                       <TableCell className="text-right font-mono text-[13px] tabular-nums whitespace-nowrap" data-gl-credit>{money(l.credit)}</TableCell>
-                      <TableCell className={`text-right font-mono text-[13px] tabular-nums whitespace-nowrap ${naturalBalance(acct.type, l.runningBalance) < 0 ? 'text-rose-700' : 'text-gray-700'}`}>
+                      <TableCell className={`text-right font-mono text-[13px] tabular-nums whitespace-nowrap ${naturalBalance(acct.type, l.runningBalance) < 0 ? 'text-rose-700' : 'text-foreground/80'}`}>
                         {signed(naturalBalance(acct.type, l.runningBalance))}
                       </TableCell>
                     </TableRow>

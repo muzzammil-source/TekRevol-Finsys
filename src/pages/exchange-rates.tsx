@@ -203,7 +203,7 @@ export default function ExchangeRates() {
         <Button onClick={handleCreate} size="sm"><PlusCircle className="mr-2 size-4" /> Set Rate</Button>
       </PageHeader>
       <PageContent>
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm overflow-hidden max-w-4xl">
+        <div className="border border-border rounded-2xl bg-card shadow-sm overflow-hidden max-w-4xl">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">

@@ -279,7 +279,7 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
                     {canCreateShared && <SelectItem value={SHARED_ENTITY_SENTINEL}>Shared / Master (All Entities)</SelectItem>}
                   </SelectContent>
                 </Select>
-                <p className="text-[11px] text-gray-500">
+                <p className="text-[11px] text-muted-foreground">
                   {form.watch('entityId') === SHARED_ENTITY_SENTINEL
                     ? 'Every entity can post to this account.'
                     : 'Only this entity can post to this account.'}
@@ -290,19 +290,19 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
 
             <FormField control={form.control} name="parentId" render={({ field }) => (
               <FormItem>
-                <FormLabel>Parent Account <span className="font-normal text-gray-400">(optional)</span></FormLabel>
+                <FormLabel>Parent Account <span className="font-normal text-muted-foreground/70">(optional)</span></FormLabel>
                 <Select onValueChange={field.onChange} value={field.value}>
                   <FormControl><SelectTrigger><SelectValue /></SelectTrigger></FormControl>
                   <SelectContent className="max-h-72">
                     <SelectItem value={NO_PARENT_SENTINEL}>None — top-level {currentType} account</SelectItem>
                     {parentOptions.map(({ account: a, depth }) => (
                       <SelectItem key={a.id} value={String(a.id)}>
-                        <span style={{ paddingLeft: depth * 12 }} className="font-mono text-gray-400 mr-1.5">{a.code}</span>{a.name}
+                        <span style={{ paddingLeft: depth * 12 }} className="font-mono text-muted-foreground/70 mr-1.5">{a.code}</span>{a.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                <p className="text-[11px] text-gray-500">
+                <p className="text-[11px] text-muted-foreground">
                   {parentOptions.length === 0
                     ? `No eligible parent — a sub-account's parent must also be ${currentType === 'Asset' ? 'an' : 'a'} ${currentType} account with compatible ownership.`
                     : `Only ${currentType} accounts this entity can use are listed.`}
@@ -323,7 +323,7 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
                   </FormControl>
                   <div>
                     <FormLabel className="font-medium">Active</FormLabel>
-                    <p className="text-[11px] text-gray-500">
+                    <p className="text-[11px] text-muted-foreground">
                       Untick to retire an account that has history. It stays in reports for past periods but is hidden from posting pickers.
                     </p>
                   </div>
@@ -344,7 +344,7 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
                   </FormControl>
                   <div>
                     <FormLabel className="font-medium">Hide from Dashboard</FormLabel>
-                    <p className="text-[11px] text-gray-500">
+                    <p className="text-[11px] text-muted-foreground">
                       Leaves this account's card out of the Dashboard's Bank &amp; Cash Accounts section. Balances are unaffected — it still counts toward Cash on Hand and Cash Runway, and still appears on Bank Reconciliation.
                     </p>
                   </div>
@@ -353,11 +353,11 @@ function AccountFormModal({ open, onOpenChange, entryToEdit, entities, accounts 
             )}
 
             {isEdit ? (
-              <div className="text-[12px] text-gray-500">
-                Account code <span className="font-mono text-gray-900">{entryToEdit.code}</span> — assigned automatically, not editable.
+              <div className="text-[12px] text-muted-foreground">
+                Account code <span className="font-mono text-foreground">{entryToEdit.code}</span> — assigned automatically, not editable.
               </div>
             ) : (
-              <div className="text-[12px] text-gray-500">
+              <div className="text-[12px] text-muted-foreground">
                 An account code will be assigned automatically from the Main Type
                 (Assets 1000s, Liabilities 2000s, Equity 3000s, Revenue 4000s, Expenses 5000s).
               </div>
@@ -822,7 +822,7 @@ export default function Accounts() {
             ? <>Showing <span className="font-medium text-foreground">{filterEntityName}</span> accounts and Shared accounts, with balances from {filterEntityName}'s postings only.</>
             : 'All entities, consolidated.'}
         </div>
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm overflow-hidden">
+        <div className="border border-border rounded-2xl bg-card shadow-sm overflow-hidden">
           <Table
             className="table-fixed [&_td]:overflow-hidden"
             style={coaColumns.tableStyle}
@@ -867,7 +867,7 @@ export default function Accounts() {
                         <div className="truncate text-[10px] text-muted-foreground" data-parent-path title={path.join(' › ')}>{path.join(' › ')} ›</div>
                       )}
                       <div className="flex min-w-0 items-center gap-2" style={{ paddingLeft: depth * 20 }}>
-                        {depth > 0 && <span className="text-gray-300 select-none" aria-hidden>└</span>}
+                        {depth > 0 && <span className="text-muted-foreground/50 select-none" aria-hidden>└</span>}
                         <span className={`truncate ${!row.isActive ? 'text-muted-foreground line-through' : ''} ${hasChildren ? 'font-semibold' : ''}`} title={row.name}>{row.name}</span>
                       </div>
                       <div className="text-[10px] text-muted-foreground font-mono" style={{ paddingLeft: depth * 20 + (depth > 0 ? 14 : 0) }}>
@@ -887,7 +887,7 @@ export default function Accounts() {
                     {/* Entity Scope — which company's books, or Shared / Global. */}
                     <TableCell className="text-xs" data-coa-entity-scope={row.entityId ?? 'shared'}>
                       {row.entityId ? (
-                        <span className="inline-block max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                        <span className="inline-block max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-medium text-foreground/80">
                           {entityLabel(entityById.get(row.entityId)?.name || `Entity ${row.entityId}`)}
                         </span>
                       ) : (

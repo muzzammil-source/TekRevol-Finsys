@@ -67,7 +67,7 @@ export function ImportHistory() {
                       {entityLabel(entities.find((e) => e.id === b.entityId)?.name || String(b.entityId))}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline" className={`text-[10px] ${b.status === 'POSTED' ? 'border-transparent bg-emerald-50 text-emerald-800' : b.status === 'DISCARDED' ? 'border-transparent bg-slate-100 text-slate-600' : ''}`}>
+                      <Badge variant="outline" className={`text-[10px] ${b.status === 'POSTED' ? 'border-transparent bg-emerald-50 text-emerald-800' : b.status === 'DISCARDED' ? 'border-transparent bg-muted text-muted-foreground' : ''}`}>
                         {b.status === 'DISCARDED' ? 'Undone' : b.status}
                       </Badge>
                     </TableCell>

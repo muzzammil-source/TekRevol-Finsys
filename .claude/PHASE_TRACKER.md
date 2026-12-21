@@ -5397,3 +5397,85 @@ KPIs and the statements are all USD-only by design (the per-user currency
 switcher was removed on 2026-09-11), so they are unaffected. A register
 scoped to "(all entities)" still sums a USD balance across entities — which
 is correct, and now says so when currencies are mixed.
+
+---
+
+## 2026-12-21 — Monthly Performance chart + app-wide Day/Night theme — COMPLETED
+
+### Monthly Performance
+
+Was a STACKED bar: revenue, expenses and net profit as three segments of
+one column. The file's own comment admitted the total height meant
+nothing, and a loss had nowhere to go but upwards — the sign was lost.
+
+Now grouped: Revenue and Expense side by side above zero, Net Profit/Loss
+as a signed bar crossing a dashed zero baseline (`ReferenceLine
+strokeDasharray="4 4"`), with per-cell colour so a loss is red as well as
+downward. Legend items are buttons that toggle a series; the last visible
+one cannot be switched off.
+
+Two things that needed real care:
+
+- **Axis ticks.** Rounding each bound separately gave 100k / 30k / -10k /
+  -50k — gaps of 70k, 40k, 40k. `src/lib/chart-scale.ts` snaps both ends
+  to a shared step and hands Recharts the tick list, so the gaps are
+  equal and zero is always a labelled tick. 15 tests.
+- **Bar width.** Grouping puts 36 bars where 12 used to fit. At the old
+  spacing each bar came out **2px** wide. `barCategoryGap` 22% -> 8%,
+  `barGap` 2 -> 1, corner radius dropped (a 3px radius on a 6px bar reads
+  as a lozenge). Now 11px at a 623px card.
+
+### Day / Night
+
+The token layer already existed — `src/index.css` has carried a full
+`.dark { ... }` block and `@custom-variant dark` since the shadcn setup.
+Nothing ever added the class, so all of it was dead. What was built:
+
+- `src/lib/theme.tsx` — tri-state preference (light / dark / **system** as
+  its own stored value, so "follow the OS" survives sunset), localStorage
+  `finsys-theme`, `matchMedia` listener, cross-tab `storage` sync, and
+  `color-scheme` on `<html>` so the browser's own furniture follows.
+- Anti-flash: an inline blocking script as the **first thing in `<head>`**,
+  above the stylesheet and the bundle. Vite hoists the module bundle into
+  `<head>`; being above it keeps the order explicit rather than relying on
+  module scripts happening to be deferred.
+- `src/components/theme-toggle.tsx` in the sidebar footer. This app has no
+  global top header — each page renders its own PageHeader — so the
+  sidebar is the only every-screen surface.
+- 313 hardcoded grey utilities across 34 files converted to tokens. The
+  mapping was chosen so **light mode is byte-identical**: each light token
+  already equalled the grey it replaced (`--foreground` == slate-900,
+  `--muted-foreground` == slate-500/600, `--border` == slate-200).
+- **The status palette was remapped, not edited.** ~250 utilities spell
+  meaning as `text-red-700` / `bg-amber-50` / `text-emerald-700`. Tailwind 4
+  compiles each to `var(--color-red-700)`, so the whole set is re-pointed
+  in one `.dark` block — and a future page that writes `text-red-700` gets
+  a legible dark mode without remembering a `dark:` variant.
+
+  **The -600 shades are deliberately NOT remapped.** That shade is used
+  both ways: `text-emerald-600` for a figure and `bg-green-600 text-white`
+  for a solid badge. Lightening it fixes the first and wrecks the second.
+  Tailwind's own -600 is mid-tone and legible on either canvas. I had
+  overridden all 11 and backed them out once the badge conflict showed up.
+
+- Dark `--card` was the same colour as `--background` in the stock shadcn
+  block, so every card dissolved into the page. Cards, popovers and the
+  sidebar are lifted a step above the canvas with a visible edge.
+
+**Verified live** on an 11-month book with three loss months (Mar -27,000,
+May -44,000, Aug -35,000): 36 bars, 3 drawn below the baseline; ticks
+-50k / 0 / 50k / 100k evenly spaced; tooltip read "Net Loss -$44,000.00";
+hiding Revenue took 36 bars to 24 and restoring brought them back. Both
+themes walked across Dashboard, Trial Balance, Journal Entry, Chart of
+Accounts and Balance Sheet, including portalled Radix content (Select
+listbox, dropdown menu, cmdk account picker) and a dialog — all inherit
+the class from `<html>`.
+
+typecheck clean, 95/95 tests (15 new), build clean.
+
+**Remaining hard-coded surfaces (9, all deliberate):** the chart
+GlassTooltip is a dark frosted panel in both modes by design; the
+`from-slate-400 to-slate-500` avatar gradient reads on both; three
+`bg-green-600 text-white` badges are correct now that -600 is untouched.
+**Not yet themed:** the printed/PDF export styles and the Excel export
+have no dark treatment and do not need one.

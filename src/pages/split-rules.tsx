@@ -109,7 +109,7 @@ function RuleDialog({
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. 50/50 Dual Entity" autoFocus aria-label="Rule Name" />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs font-medium">Description <span className="font-normal text-gray-400">(optional)</span></span>
+            <span className="mb-1 block text-xs font-medium">Description <span className="font-normal text-muted-foreground/70">(optional)</span></span>
             <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="When to use this rule" aria-label="Description" />
           </label>
 

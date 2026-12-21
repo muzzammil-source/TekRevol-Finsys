@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
+import { ThemeProvider } from "@/lib/theme";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { Route, Switch, Router as WouterRouter } from "wouter";
@@ -134,7 +135,7 @@ function AuthGate() {
   }
 
   if (status.isLoading || me.isLoading) {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-gray-400">Loading…</div>;
+    return <div className="flex min-h-screen items-center justify-center text-sm text-muted-foreground/70">Loading…</div>;
   }
   if (status.data?.needsSetup) return <SetupScreen />;
   if (!me.data) return <LoginScreen />;
@@ -154,10 +155,15 @@ function AuthGate() {
 function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* Outermost provider that touches presentation: everything below,
+          toasts and portalled popovers included, renders under the class
+          it puts on <html> (2026-12-21). */}
+      <ThemeProvider>
       <TooltipProvider>
         <AuthGate />
         <Toaster />
       </TooltipProvider>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }

@@ -222,7 +222,7 @@ export default function BankReconciliation() {
         <BankSummaryCards entities={entitiesList} />
 
         {/* Period & Account Selector */}
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm p-4 space-y-3">
+        <div className="border border-border rounded-2xl bg-card shadow-sm p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
               <label className="text-xs font-medium mb-1 block">Bank Account</label>
@@ -308,7 +308,7 @@ export default function BankReconciliation() {
 
             {/* Matched pairs */}
             {reconciliation.matches?.length > 0 && (
-              <div className="border border-gray-100 rounded-2xl bg-white shadow-sm">
+              <div className="border border-border rounded-2xl bg-card shadow-sm">
                 <div className="px-4 py-2 text-xs font-medium text-muted-foreground border-b">Matched ({reconciliation.matches.length})</div>
                 <Table>
                   <TableBody>
@@ -332,7 +332,7 @@ export default function BankReconciliation() {
 
             {/* Side-by-side matching view */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="border border-gray-100 rounded-2xl bg-white shadow-sm">
+              <div className="border border-border rounded-2xl bg-card shadow-sm">
                 <div className="px-4 py-2 text-xs font-medium text-muted-foreground border-b">Unreconciled Bank Statement Lines ({reconciliation.unmatchedBankTransactions.length})</div>
                 <Table>
                   <TableHeader>
@@ -365,7 +365,7 @@ export default function BankReconciliation() {
                 </Table>
               </div>
 
-              <div className="border border-gray-100 rounded-2xl bg-white shadow-sm">
+              <div className="border border-border rounded-2xl bg-card shadow-sm">
                 <div className="px-4 py-2 text-xs font-medium text-muted-foreground border-b">Unreconciled Ledger Lines ({reconciliation.unmatchedJournalLines.length})</div>
                 <Table>
                   <TableHeader>

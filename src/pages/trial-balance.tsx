@@ -72,12 +72,12 @@ export default function TrialBalance() {
                 {data.verification?.balanced ? (
                   <>
                     <CheckCircle2 className="size-4 text-emerald-600" />
-                    <span className="text-[13px] font-medium text-gray-900">Debits equal credits</span>
+                    <span className="text-[13px] font-medium text-foreground">Debits equal credits</span>
                   </>
                 ) : (
                   <>
                     <XCircle className="size-4 text-rose-600" />
-                    <span className="text-[13px] font-medium text-gray-900">
+                    <span className="text-[13px] font-medium text-foreground">
                       Out of balance by {money(data.verification?.variance || 0)}
                     </span>
                   </>
@@ -85,12 +85,12 @@ export default function TrialBalance() {
               </div>
               <div className="flex items-center gap-6">
                 <div className="text-right">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Total Debits</div>
-                  <div className="text-lg font-bold tabular-nums text-gray-900">{money(data.totals?.debit || 0) || '0.00'}</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Total Debits</div>
+                  <div className="text-lg font-bold tabular-nums text-foreground">{money(data.totals?.debit || 0) || '0.00'}</div>
                 </div>
                 <div className="text-right">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Total Credits</div>
-                  <div className="text-lg font-bold tabular-nums text-gray-900">{money(data.totals?.credit || 0) || '0.00'}</div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Total Credits</div>
+                  <div className="text-lg font-bold tabular-nums text-foreground">{money(data.totals?.credit || 0) || '0.00'}</div>
                 </div>
               </div>
             </div>
@@ -100,12 +100,12 @@ export default function TrialBalance() {
         <SurfaceCard padded={false}>
           <Table>
             <TableHeader>
-              <TableRow className="bg-gray-50/80 hover:bg-gray-50/80">
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-24">Code</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Account</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Type</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 text-right">Debit</TableHead>
-                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 text-right">Credit</TableHead>
+              <TableRow className="bg-muted/40/80 hover:bg-muted/40/80">
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70 w-24">Code</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Account</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">Type</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70 text-right">Debit</TableHead>
+                <TableHead className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70 text-right">Credit</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -121,16 +121,16 @@ export default function TrialBalance() {
                 ))
               ) : accounts.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-10 text-[13px] text-gray-400">
+                  <TableCell colSpan={5} className="text-center py-10 text-[13px] text-muted-foreground/70">
                     No posted activity as of {asOfDate}
                   </TableCell>
                 </TableRow>
               ) : (
                 <>
                   {accounts.map((a) => (
-                    <TableRow key={a.accountId} className="hover:bg-gray-50/60">
-                      <TableCell className="font-mono text-xs text-gray-500">{a.code}</TableCell>
-                      <TableCell className="text-[13px] text-gray-900">
+                    <TableRow key={a.accountId} className="hover:bg-muted/40/60">
+                      <TableCell className="font-mono text-xs text-muted-foreground">{a.code}</TableCell>
+                      <TableCell className="text-[13px] text-foreground">
                         {/* AR / AP control accounts drill down to their customer / vendor sub-ledger. */}
                         {hasSubledger(a.category) ? (
                           <button
@@ -145,18 +145,18 @@ export default function TrialBalance() {
                         ) : a.name}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className={`border-transparent text-[10px] font-medium ${TYPE_BADGE[a.type] || 'bg-gray-100 text-gray-600'}`}>
+                        <Badge variant="outline" className={`border-transparent text-[10px] font-medium ${TYPE_BADGE[a.type] || 'bg-muted text-muted-foreground'}`}>
                           {a.type}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-right font-mono text-[13px] tabular-nums text-gray-900">{money(a.debit)}</TableCell>
-                      <TableCell className="text-right font-mono text-[13px] tabular-nums text-gray-900">{money(a.credit)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] tabular-nums text-foreground">{money(a.debit)}</TableCell>
+                      <TableCell className="text-right font-mono text-[13px] tabular-nums text-foreground">{money(a.credit)}</TableCell>
                     </TableRow>
                   ))}
-                  <TableRow className="bg-gray-50/80 hover:bg-gray-50/80 font-semibold">
-                    <TableCell colSpan={3} className="text-[13px] text-gray-900">Total</TableCell>
-                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-gray-900">{money(data.totals.debit) || '0.00'}</TableCell>
-                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-gray-900">{money(data.totals.credit) || '0.00'}</TableCell>
+                  <TableRow className="bg-muted/40/80 hover:bg-muted/40/80 font-semibold">
+                    <TableCell colSpan={3} className="text-[13px] text-foreground">Total</TableCell>
+                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-foreground">{money(data.totals.debit) || '0.00'}</TableCell>
+                    <TableCell className="text-right font-mono text-[13px] tabular-nums text-foreground">{money(data.totals.credit) || '0.00'}</TableCell>
                   </TableRow>
                 </>
               )}

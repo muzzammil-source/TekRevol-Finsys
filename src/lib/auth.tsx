@@ -101,9 +101,9 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
 export function NoAccess({ what = 'this page' }: { what?: string }) {
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-8">
-      <div className="max-w-sm rounded-2xl border border-gray-100 bg-white p-6 text-center shadow-sm">
-        <div className="text-sm font-semibold text-gray-900">You don't have access to {what}</div>
-        <div className="mt-1 text-xs text-gray-500">Ask an Admin if you need it.</div>
+      <div className="max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+        <div className="text-sm font-semibold text-foreground">You don't have access to {what}</div>
+        <div className="mt-1 text-xs text-muted-foreground">Ask an Admin if you need it.</div>
       </div>
     </div>
   );

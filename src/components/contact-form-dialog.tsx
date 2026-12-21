@@ -124,7 +124,7 @@ export function ContactFormDialog({
             <span className="mb-1 block text-xs font-medium">Contact Type</span>
             <RadioGroup value={contactType} onValueChange={(v) => onTypeChange(v as ContactType)} disabled={otherActivity} className="grid grid-cols-2 gap-2" aria-label="Contact Type">
               {(['Customer', 'Vendor'] as const).map((t) => (
-                <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${contactType === t ? 'border-gray-900 bg-gray-50' : ''}`}>
+                <label key={t} className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${contactType === t ? 'border-foreground bg-muted/40' : ''}`}>
                   <RadioGroupItem value={t} aria-label={t} /> {t}
                 </label>
               ))}
@@ -137,14 +137,14 @@ export function ContactFormDialog({
               <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={contactType === 'Customer' ? 'e.g. Acme Corp' : 'e.g. Amazon Web Services'} autoFocus aria-label="Name" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium">Email <span className="font-normal text-gray-400">(optional)</span></span>
+              <span className="mb-1 block text-xs font-medium">Email <span className="font-normal text-muted-foreground/70">(optional)</span></span>
               <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="Email" />
             </label>
           </div>
 
           {contactType === 'Customer' && (
             <label className="block" data-project-name-field>
-              <span className="mb-1 block text-xs font-medium">Project Name <span className="font-normal text-gray-400">(optional)</span></span>
+              <span className="mb-1 block text-xs font-medium">Project Name <span className="font-normal text-muted-foreground/70">(optional)</span></span>
               <Input value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. Mobile App Redesign" aria-label="Project Name" />
             </label>
           )}
@@ -154,11 +154,11 @@ export function ContactFormDialog({
             <span className="mb-1 block text-xs font-medium">Entity Assignment</span>
             {sharedAllowed && (
               <RadioGroup value={scope} onValueChange={(v) => setScope(v as 'entity' | 'shared')} disabled={otherActivity} className="mb-2 grid grid-cols-2 gap-2" aria-label="Entity Scope">
-                <label className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${!isShared ? 'border-gray-900 bg-gray-50' : ''}`}>
+                <label className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${!isShared ? 'border-foreground bg-muted/40' : ''}`}>
                   <RadioGroupItem value="entity" aria-label="Specific Entity" /> Specific Entity
                 </label>
                 <label
-                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${isShared ? 'border-gray-900 bg-gray-50' : ''} ${allEntities ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                  className={`flex items-center gap-2 rounded-md border px-3 py-2 text-sm ${isShared ? 'border-foreground bg-muted/40' : ''} ${allEntities ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
                   title={allEntities ? undefined : 'Shared contacts affect every entity — requires access to all entities'}
                 >
                   <RadioGroupItem value="shared" aria-label="Shared Across All Entities" disabled={!allEntities && !isShared} /> Shared Across All Entities
@@ -166,7 +166,7 @@ export function ContactFormDialog({
               </RadioGroup>
             )}
             {isShared ? (
-              <p className="text-[11px] text-gray-500" data-scope-note="shared">
+              <p className="text-[11px] text-muted-foreground" data-scope-note="shared">
                 Available in the From/To picker for every entity's bank transactions, including entities added later.
               </p>
             ) : (
@@ -178,7 +178,7 @@ export function ContactFormDialog({
                   </SelectContent>
                 </Select>
                 {contactType === 'Customer' && (
-                  <p className="mt-1 text-[11px] text-gray-500" data-customer-single-entity>A customer belongs to one entity — only vendors can be shared.</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground" data-customer-single-entity>A customer belongs to one entity — only vendors can be shared.</p>
                 )}
               </>
             )}
@@ -186,7 +186,7 @@ export function ContactFormDialog({
 
           {/* Opening Balance (optional) */}
           {isShared ? (
-            <p className={`text-[11px] ${sharedWithOpening ? 'text-red-700' : 'text-gray-500'}`} data-opening-shared>
+            <p className={`text-[11px] ${sharedWithOpening ? 'text-red-700' : 'text-muted-foreground'}`} data-opening-shared>
               {sharedWithOpening
                 ? 'This contact has an opening balance, which lives in one entity’s books — clear it under Specific Entity before sharing.'
                 : 'Shared vendors have no opening balance: it would belong to one entity’s books.'}
@@ -195,7 +195,7 @@ export function ContactFormDialog({
             <div>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium">Opening Balance ({currency}) <span className="font-normal text-gray-400">(optional)</span></span>
+                  <span className="mb-1 block text-xs font-medium">Opening Balance ({currency}) <span className="font-normal text-muted-foreground/70">(optional)</span></span>
                   <Input
                     type="number" inputMode="decimal" step="0.01"
                     value={openingBalance}
@@ -211,7 +211,7 @@ export function ContactFormDialog({
                   <Input type="date" value={openingBalanceDate} onChange={(e) => setOpeningBalanceDate(e.target.value)} aria-label="Opening balance date" disabled={!canPostOpening || openingAmount === 0} />
                 </label>
               </div>
-              <p className={`mt-1 text-[11px] ${canPostOpening ? 'text-gray-500' : 'text-amber-700'}`} data-opening-help>
+              <p className={`mt-1 text-[11px] ${canPostOpening ? 'text-muted-foreground' : 'text-amber-700'}`} data-opening-help>
                 {!canPostOpening
                   ? 'Opening balances post to the ledger — a Manager or Admin sets them.'
                   : contactType === 'Customer'
@@ -224,7 +224,7 @@ export function ContactFormDialog({
           {isEdit && (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={isActive} onCheckedChange={(v) => setIsActive(!!v)} /> Active
-              <span className="text-[11px] text-gray-500">— inactive contacts keep history but can't be picked for new postings</span>
+              <span className="text-[11px] text-muted-foreground">— inactive contacts keep history but can't be picked for new postings</span>
             </label>
           )}
         </div>

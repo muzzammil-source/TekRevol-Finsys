@@ -23,10 +23,10 @@ function money(n: number) {
 }
 
 function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: 'good' | 'warn' | 'bad' }) {
-  const color = tone === 'good' ? 'text-emerald-700' : tone === 'warn' ? 'text-amber-700' : tone === 'bad' ? 'text-rose-700' : 'text-gray-900';
+  const color = tone === 'good' ? 'text-emerald-700' : tone === 'warn' ? 'text-amber-700' : tone === 'bad' ? 'text-rose-700' : 'text-foreground';
   return (
-    <div className="rounded-md border border-gray-100 bg-white px-4 py-3">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</div>
+    <div className="rounded-md border border-border bg-card px-4 py-3">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">{label}</div>
       <div className={`mt-0.5 text-[18px] font-bold tabular-nums ${color}`}>{value}</div>
     </div>
   );
@@ -178,7 +178,7 @@ export function QuickBooksFlow() {
                 <FileUp className="mr-2 size-4" />
                 {previewMutation.isPending ? 'Reading…' : 'Read file'}
               </Button>
-              <span className="text-[11px] text-gray-400">
+              <span className="text-[11px] text-muted-foreground/70">
                 Nothing is written yet — the next screen shows exactly what would be created.
               </span>
             </div>
@@ -197,7 +197,7 @@ export function QuickBooksFlow() {
               <Stat label="Quarantined" value={quarantined.length} tone={quarantined.length ? 'bad' : 'good'} />
             </div>
 
-            <div className="text-[11px] text-gray-400">
+            <div className="text-[11px] text-muted-foreground/70">
               {preview.filename} · {preview.rowCount} transaction rows read, {preview.skippedRows} skipped (totals, balances, blanks)
             </div>
 
@@ -226,12 +226,12 @@ export function QuickBooksFlow() {
                           <TableCell className="font-mono text-xs">{q.date}</TableCell>
                           <TableCell className="font-mono text-xs">{q.num || '—'}</TableCell>
                           <TableCell className="text-[13px]">{q.name || '—'}</TableCell>
-                          <TableCell className="text-[12px] text-gray-500">{q.accounts.join(', ')}</TableCell>
+                          <TableCell className="text-[12px] text-muted-foreground">{q.accounts.join(', ')}</TableCell>
                           <TableCell className="text-right font-mono text-[13px]">{money(q.amount)}</TableCell>
-                          <TableCell className="text-[11px] text-gray-500">
+                          <TableCell className="text-[11px] text-muted-foreground">
                             <div className="font-medium text-amber-800">{q.reason}</div>
                             {q.detail}
-                            <div className="mt-0.5 text-gray-400">source line{q.sourceLines.length > 1 ? 's' : ''} {q.sourceLines.join(', ')}</div>
+                            <div className="mt-0.5 text-muted-foreground/70">source line{q.sourceLines.length > 1 ? 's' : ''} {q.sourceLines.join(', ')}</div>
                           </TableCell>
                         </TableRow>
                       ))}
@@ -244,9 +244,9 @@ export function QuickBooksFlow() {
             {/* Account confirmation — the step that must never be automatic. */}
             {!committed && (
               <SurfaceCard padded={false}>
-                <div className="border-b border-gray-100 px-5 py-3.5">
-                  <div className="text-[14px] font-semibold text-gray-900">Accounts in this file</div>
-                  <div className="mt-0.5 text-[11px] text-gray-400">
+                <div className="border-b border-border px-5 py-3.5">
+                  <div className="text-[14px] font-semibold text-foreground">Accounts in this file</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground/70">
                     Account type decides the sign of every report, so the guesses below are confirmed by you, not applied automatically.
                   </div>
                 </div>
@@ -265,14 +265,14 @@ export function QuickBooksFlow() {
                         const d = decisions[a.name] || {};
                         return (
                           <TableRow key={a.name} data-account-row={a.name}>
-                            <TableCell className="text-[13px] text-gray-900">{a.name}</TableCell>
+                            <TableCell className="text-[13px] text-foreground">{a.name}</TableCell>
                             <TableCell className="text-[12px]">
                               {a.existingAccountId && !d.accountId ? (
                                 <span className="text-emerald-700">Matched {a.existingCode} ({a.existingType})</span>
                               ) : d.accountId ? (
                                 <span className="text-emerald-700">Mapped</span>
                               ) : (
-                                <span className={a.confidence === 'high' ? 'text-gray-500' : 'text-amber-700'}>
+                                <span className={a.confidence === 'high' ? 'text-muted-foreground' : 'text-amber-700'}>
                                   New {a.confidence === 'low' && '· weak guess, please check'}
                                 </span>
                               )}
@@ -293,7 +293,7 @@ export function QuickBooksFlow() {
                             </TableCell>
                             <TableCell>
                               {d.accountId ? (
-                                <span className="text-[11px] text-gray-300">—</span>
+                                <span className="text-[11px] text-muted-foreground/50">—</span>
                               ) : (
                                 <Select
                                   value={d.type || a.suggestedType}
@@ -317,7 +317,7 @@ export function QuickBooksFlow() {
 
             {/* The transactions themselves. */}
             <SurfaceCard padded={false}>
-              <div className="border-b border-gray-100 px-5 py-3.5 text-[14px] font-semibold text-gray-900">
+              <div className="border-b border-border px-5 py-3.5 text-[14px] font-semibold text-foreground">
                 Transactions to import ({importable.length}{preview.duplicateCount ? `, ${preview.duplicateCount} skipped as already imported` : ''})
               </div>
               <div className="max-h-[420px] overflow-auto">
@@ -339,10 +339,10 @@ export function QuickBooksFlow() {
                         <TableCell className="text-[12px]">{e.transactionType || '—'}</TableCell>
                         <TableCell className="font-mono text-xs">{e.num || '—'}</TableCell>
                         <TableCell className="text-[13px]">{e.name || '—'}</TableCell>
-                        <TableCell className="text-[11px] text-gray-500">
+                        <TableCell className="text-[11px] text-muted-foreground">
                           {e.lines.map((l) => `${l.account} ${l.amount > 0 ? 'Dr' : 'Cr'} ${money(Math.abs(l.amount))}`).join(' · ')}
                           {e.synthesized && <span className="ml-1 text-amber-700" title="One side was rebuilt from the Split column">· rebuilt from Split</span>}
-                          {e.duplicateOf && <span className="ml-1 text-gray-400">· already imported as {e.duplicateOf.entryNumber}</span>}
+                          {e.duplicateOf && <span className="ml-1 text-muted-foreground/70">· already imported as {e.duplicateOf.entryNumber}</span>}
                         </TableCell>
                         <TableCell className="text-right font-mono text-[13px]">{money(e.amount)}</TableCell>
                       </TableRow>
@@ -361,7 +361,7 @@ export function QuickBooksFlow() {
                     {commitMutation.isPending ? 'Importing…' : `Import ${importable.length} as Draft`}
                   </Button>
                   <Button variant="outline" onClick={reset}>Start over</Button>
-                  <span className="text-[11px] text-gray-400">Draft entries are editable and are not part of any report until posted.</span>
+                  <span className="text-[11px] text-muted-foreground/70">Draft entries are editable and are not part of any report until posted.</span>
                 </div>
               ) : (
                 <div className="space-y-3">

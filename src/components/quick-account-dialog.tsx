@@ -117,7 +117,7 @@ export function QuickAccountDialog({
               </Select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium">Code <span className="font-normal text-gray-400">(optional)</span></span>
+              <span className="mb-1 block text-xs font-medium">Code <span className="font-normal text-muted-foreground/70">(optional)</span></span>
               <Input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}

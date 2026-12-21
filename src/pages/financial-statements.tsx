@@ -194,7 +194,7 @@ export function ProfitAndLossView({ filters, onExportReady }: ReportViewProps) {
   }, [incomeStatement, onExportReady]);
 
   return (
-    <div id="statement-print-area" data-report="pnl" className="border border-gray-100 rounded-2xl bg-white shadow-sm p-6 max-w-2xl">
+    <div id="statement-print-area" data-report="pnl" className="border border-border rounded-2xl bg-card shadow-sm p-6 max-w-2xl">
       {isLoading || !incomeStatement ? <StatementSkeleton /> : (
         <>
           <SectionHeading first>Gross Revenue</SectionHeading>
@@ -263,7 +263,7 @@ export function BalanceSheetView({ filters, onExportReady }: ReportViewProps) {
   }, [balanceSheet, assetTree, liabilityTree, equityTree, onExportReady]);
 
   return (
-    <div id="statement-print-area" data-report="balance-sheet" className="border border-gray-100 rounded-2xl bg-white shadow-sm p-6 max-w-2xl">
+    <div id="statement-print-area" data-report="balance-sheet" className="border border-border rounded-2xl bg-card shadow-sm p-6 max-w-2xl">
       {isLoading || !balanceSheet ? <StatementSkeleton /> : (
         <>
           <div className="flex items-center justify-between mb-4">
@@ -332,7 +332,7 @@ export function CashFlowView({ filters, onExportReady }: ReportViewProps) {
   }, [cashFlow, onExportReady]);
 
   return (
-    <div id="statement-print-area" data-report="cash-flow" className="border border-gray-100 rounded-2xl bg-white shadow-sm p-6 max-w-3xl">
+    <div id="statement-print-area" data-report="cash-flow" className="border border-border rounded-2xl bg-card shadow-sm p-6 max-w-3xl">
       {isLoading || !cashFlow ? <StatementSkeleton /> : (
         <>
           <div className="flex items-center justify-between mb-4">
@@ -425,7 +425,7 @@ export default function FinancialStatements({ report = 'pnl' }: { report?: Repor
         <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="mr-2 size-4" /> Export PDF</Button>
       </PageHeader>
       <PageContent>
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="border border-border rounded-2xl bg-card shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <EntityBrandSelect value={entityBrand} onChange={setEntityBrand} allLabel="All Consolidated (USD)" />
           {report !== 'balance-sheet' && (
             <div>

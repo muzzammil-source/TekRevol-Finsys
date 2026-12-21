@@ -180,7 +180,7 @@ export default function Contacts() {
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-2xl border border-gray-100 bg-white shadow-sm">
+        <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
           <Table
             className="table-fixed [&_td]:overflow-hidden"
             style={columns.tableStyle}
@@ -213,7 +213,7 @@ export default function Contacts() {
                     </TableCell>
                   )}
                   <TableCell><Badge variant="outline" className={`border-transparent text-[10px] uppercase ${TYPE_BADGE[c.contactType]}`}>{c.contactType}</Badge></TableCell>
-                  <TableCell className="truncate text-xs">{c.entityId ? entityNameOf(c) : <span className="text-gray-500">Shared (all entities)</span>}</TableCell>
+                  <TableCell className="truncate text-xs">{c.entityId ? entityNameOf(c) : <span className="text-muted-foreground">Shared (all entities)</span>}</TableCell>
                   <TableCell className={`text-right font-mono text-sm tabular-nums font-semibold whitespace-nowrap ${c.outstandingUSD < 0 ? 'text-red-700' : ''}`} data-current-balance={c.outstandingUSD}>
                     {usd(c.outstandingUSD)}
                   </TableCell>

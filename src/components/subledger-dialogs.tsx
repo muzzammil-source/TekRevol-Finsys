@@ -57,7 +57,7 @@ export function ContactStatementDialog({ contactId, onOpenChange }: { contactId:
         <DialogHeader className="min-w-0">
           <DialogTitle className="flex items-center gap-2">
             Statement of Account — {contact?.name ?? '…'}
-            {contact && <Badge variant="outline" className="border-transparent bg-gray-100 text-[10px] uppercase">{contact.contactType}</Badge>}
+            {contact && <Badge variant="outline" className="border-transparent bg-muted text-[10px] uppercase">{contact.contactType}</Badge>}
           </DialogTitle>
           <DialogDescription>
             {contact
@@ -106,7 +106,7 @@ export function ContactStatementDialog({ contactId, onOpenChange }: { contactId:
                     <div className="truncate" title={l.description}>{l.description}</div>
                     <div className="text-[10px] text-muted-foreground">{entityLabel(l.entityName || '')}{l.onArAp ? ' · open A/R–A/P' : ''}</div>
                   </TableCell>
-                  <TableCell className="text-xs truncate" title={`${l.accountCode} ${l.accountName}`}><span className="mr-1 font-mono text-gray-400">{l.accountCode}</span>{l.accountName}</TableCell>
+                  <TableCell className="text-xs truncate" title={`${l.accountCode} ${l.accountName}`}><span className="mr-1 font-mono text-muted-foreground/70">{l.accountCode}</span>{l.accountName}</TableCell>
                   <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">{l.debitUSD ? usd(l.debitUSD) : ''}</TableCell>
                   <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">{l.creditUSD ? usd(l.creditUSD) : ''}</TableCell>
                   <TableCell className={`text-right font-mono text-xs tabular-nums whitespace-nowrap font-semibold ${l.runningBalanceUSD < 0 ? 'text-red-700' : ''}`}>

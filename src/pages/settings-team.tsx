@@ -23,7 +23,7 @@ import { KeyRound, MoreHorizontal, Pencil, RefreshCw, ShieldCheck, UserPlus } fr
 const ROLES: Role[] = ['Admin', 'Manager', 'Bookkeeper', 'Auditor'];
 
 const ROLE_CHIP: Record<Role, string> = {
-  Admin: 'bg-gray-900 text-white',
+  Admin: 'bg-foreground text-background',
   Manager: 'bg-blue-100 text-blue-800',
   Bookkeeper: 'bg-emerald-100 text-emerald-800',
   Auditor: 'bg-amber-100 text-amber-800',
@@ -53,11 +53,11 @@ function EntityAccessPicker({ entities, allEntities, entityIds, onChange, forced
           aria-label="All Entities"
         />
         All Entities
-        <span className="text-[11px] font-normal text-gray-500">{forcedAll ? '— Admins always have every entity' : '— includes entities added later'}</span>
+        <span className="text-[11px] font-normal text-muted-foreground">{forcedAll ? '— Admins always have every entity' : '— includes entities added later'}</span>
       </label>
       <div className="mt-2 grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto">
         {entities.map((e) => (
-          <label key={e.id} className={`flex items-center gap-2 text-sm ${all ? 'text-gray-400' : ''}`}>
+          <label key={e.id} className={`flex items-center gap-2 text-sm ${all ? 'text-muted-foreground/70' : ''}`}>
             <Checkbox
               checked={all || entityIds.includes(e.id)}
               disabled={all}
@@ -142,7 +142,7 @@ function UserFormDialog({ user, open, onOpenChange, entities }: { user: AppUser 
                   <RefreshCw className="size-4" />
                 </Button>
               </div>
-              <span className="mt-1 flex items-center justify-between text-[11px] text-gray-500">
+              <span className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
                 At least 10 characters with a letter and a number.
                 <button type="button" className="hover:underline" onClick={() => setShowPassword((s) => !s)}>{showPassword ? 'Hide' : 'Show'}</button>
               </span>
@@ -156,7 +156,7 @@ function UserFormDialog({ user, open, onOpenChange, entities }: { user: AppUser 
                 {ROLES.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
               </SelectContent>
             </Select>
-            <p className="mt-1 text-[11px] text-gray-500" data-role-description>{ROLE_DESCRIPTIONS[role]}</p>
+            <p className="mt-1 text-[11px] text-muted-foreground" data-role-description>{ROLE_DESCRIPTIONS[role]}</p>
           </div>
           <div>
             <span className="mb-1 block text-xs font-medium">Accessible Entities</span>
@@ -246,7 +246,7 @@ export default function TeamAccess() {
         </Button>
       </PageHeader>
       <PageContent>
-        <div className="overflow-x-auto rounded-2xl border border-gray-100 bg-white shadow-sm">
+        <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/50 hover:bg-muted/50">
@@ -267,15 +267,15 @@ export default function TeamAccess() {
                 <TableRow key={u.id} data-user-row={u.email}>
                   <TableCell className="text-sm">
                     <span className="font-medium">{u.fullName}</span>
-                    {u.id === me.id && <span className="ml-1.5 text-[10px] text-gray-400">(you)</span>}
+                    {u.id === me.id && <span className="ml-1.5 text-[10px] text-muted-foreground/70">(you)</span>}
                     {u.mustChangePassword && <div className="text-[10px] text-amber-700">Temporary password — not yet changed</div>}
                   </TableCell>
-                  <TableCell className="text-xs text-gray-600">{u.email}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{u.email}</TableCell>
                   <TableCell><span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${ROLE_CHIP[u.role]}`}>{u.role}</span></TableCell>
                   <TableCell className="max-w-[220px] truncate text-xs" title={accessLabel(u)}>{accessLabel(u)}</TableCell>
                   <TableCell>
-                    <span className={`inline-flex items-center gap-1 text-xs ${u.status === 'Active' ? 'text-emerald-700' : 'text-gray-400'}`}>
-                      <span className={`size-1.5 rounded-full ${u.status === 'Active' ? 'bg-emerald-500' : 'bg-gray-300'}`} /> {u.status}
+                    <span className={`inline-flex items-center gap-1 text-xs ${u.status === 'Active' ? 'text-emerald-700' : 'text-muted-foreground/70'}`}>
+                      <span className={`size-1.5 rounded-full ${u.status === 'Active' ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} /> {u.status}
                     </span>
                   </TableCell>
                   <TableCell className="text-right">
@@ -303,9 +303,9 @@ export default function TeamAccess() {
 
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {ROLES.map((r) => (
-            <div key={r} className="rounded-xl border border-gray-100 bg-white p-3 shadow-sm">
-              <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><ShieldCheck className="size-3.5 text-gray-400" /> {r}</div>
-              <p className="text-[11px] leading-snug text-gray-500">{ROLE_DESCRIPTIONS[r]}</p>
+            <div key={r} className="rounded-xl border border-border bg-card p-3 shadow-sm">
+              <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold"><ShieldCheck className="size-3.5 text-muted-foreground/70" /> {r}</div>
+              <p className="text-[11px] leading-snug text-muted-foreground">{ROLE_DESCRIPTIONS[r]}</p>
             </div>
           ))}
         </div>

@@ -139,7 +139,7 @@ export function BankSummaryCards({
     if (isDashboard) return null;
     return (
       <SurfaceCard>
-        <div className="py-6 text-center text-[13px] text-gray-400">
+        <div className="py-6 text-center text-[13px] text-muted-foreground/70">
           No bank or cash accounts yet — add one in the Chart of Accounts, then connect or upload a statement.
         </div>
       </SurfaceCard>
@@ -149,8 +149,8 @@ export function BankSummaryCards({
   return (
     <div data-bank-summary>
       <div className="mb-1.5 flex items-baseline gap-2">
-        <span className="text-[12px] font-semibold text-gray-900">{title}</span>
-        <span className="truncate text-[10px] text-gray-400">{description}</span>
+        <span className="text-[12px] font-semibold text-foreground">{title}</span>
+        <span className="truncate text-[10px] text-muted-foreground/70">{description}</span>
       </div>
 
       <div className={grid}>
@@ -168,46 +168,46 @@ export function BankSummaryCards({
           return (
             <div
               key={card.accountId}
-              className="flex flex-col rounded-md border border-[#E2E8F0] bg-white px-2.5 py-1.5 shadow-sm transition-colors hover:border-slate-300"
+              className="flex flex-col rounded-md border border-border bg-card px-2.5 py-1.5 shadow-sm transition-colors hover:border-border"
               data-bank-card={card.accountId}
             >
               {/* Identity */}
               <div className="flex items-center gap-1.5">
-                {showIcon && <Landmark className="size-3 shrink-0 text-gray-400" />}
-                <span className="min-w-0 flex-1 truncate text-[12px] font-semibold leading-tight text-gray-900" title={card.name}>
+                {showIcon && <Landmark className="size-3 shrink-0 text-muted-foreground/70" />}
+                <span className="min-w-0 flex-1 truncate text-[12px] font-semibold leading-tight text-foreground" title={card.name}>
                   {card.name}
                 </span>
                 {card.connectionType === 'PLAID' && (
-                  <span className="shrink-0 rounded bg-slate-100 px-1 text-[8px] font-medium uppercase tracking-wider text-slate-600">
+                  <span className="shrink-0 rounded bg-muted px-1 text-[8px] font-medium uppercase tracking-wider text-muted-foreground">
                     Live
                   </span>
                 )}
               </div>
-              <div className="truncate text-[9.5px] leading-tight text-gray-400" title={`${card.code} · ${entityName(card.entityId)} · ${currency}`}>
+              <div className="truncate text-[9.5px] leading-tight text-muted-foreground/70" title={`${card.code} · ${entityName(card.entityId)} · ${currency}`}>
                 <span className="font-mono">{card.code}</span> · {entityName(card.entityId)} · {currency}
               </div>
 
               {/* The two figures, side by side */}
-              <div className="mt-1 flex items-end gap-2 border-t border-gray-100 pt-1">
+              <div className="mt-1 flex items-end gap-2 border-t border-border pt-1">
                 <div className="min-w-0 flex-1">
-                  <div className="text-[8.5px] font-semibold uppercase leading-tight tracking-wide text-gray-400">Bank</div>
-                  <div className="truncate font-mono text-[12px] font-semibold leading-tight tabular-nums text-gray-900">
-                    {hasBank ? money(bank) : <span className="font-sans text-[10px] font-normal text-gray-300">Not reported</span>}
+                  <div className="text-[8.5px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground/70">Bank</div>
+                  <div className="truncate font-mono text-[12px] font-semibold leading-tight tabular-nums text-foreground">
+                    {hasBank ? money(bank) : <span className="font-sans text-[10px] font-normal text-muted-foreground/50">Not reported</span>}
                   </div>
                 </div>
-                <div className="mb-0.5 h-4 w-px shrink-0 bg-gray-100" />
+                <div className="mb-0.5 h-4 w-px shrink-0 bg-muted" />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[8.5px] font-semibold uppercase leading-tight tracking-wide text-gray-400">Book (GL)</div>
-                  <div className="truncate font-mono text-[12px] font-semibold leading-tight tabular-nums text-gray-900">{money(book)}</div>
+                  <div className="text-[8.5px] font-semibold uppercase leading-tight tracking-wide text-muted-foreground/70">Book (GL)</div>
+                  <div className="truncate font-mono text-[12px] font-semibold leading-tight tabular-nums text-foreground">{money(book)}</div>
                 </div>
               </div>
 
               {/* Status, sync and the way in to reconciling — one line, so
                   the card stays four-across without a third band. */}
-              <div className="mt-1 flex items-center justify-between gap-1.5 border-t border-gray-100 pt-1">
+              <div className="mt-1 flex items-center justify-between gap-1.5 border-t border-border pt-1">
                 <div className="flex min-w-0 items-center gap-1 text-[9.5px] leading-tight">
                   {difference === null ? (
-                    <span className="shrink-0 text-gray-400">No bank bal.</span>
+                    <span className="shrink-0 text-muted-foreground/70">No bank bal.</span>
                   ) : reconciled ? (
                     <span className="shrink-0 font-medium text-emerald-700">Matches</span>
                   ) : (
@@ -217,7 +217,7 @@ export function BankSummaryCards({
                     </span>
                   )}
                   <span
-                    className="truncate text-gray-400"
+                    className="truncate text-muted-foreground/70"
                     title={`${syncLabel(syncedAt.get(card.bankAccountId ?? -1), card.connectionType)}${card.unpostedCount ? ` · ${card.unpostedCount} unposted` : ''}${card.localRateFound ? '' : ` · no ${currency} rate configured`}`}
                   >
                     · {syncLabel(syncedAt.get(card.bankAccountId ?? -1), card.connectionType)}
@@ -229,7 +229,7 @@ export function BankSummaryCards({
                 {card.bankAccountId ? (
                   <Link
                     href={`/banking/reconciliation?account=${card.bankAccountId}`}
-                    className="flex shrink-0 items-center gap-0.5 rounded border border-[#E2E8F0] px-1.5 py-0.5 text-[9.5px] font-medium text-[#0F172A] transition-colors hover:bg-[#F1F5F9]"
+                    className="flex shrink-0 items-center gap-0.5 rounded border border-border px-1.5 py-0.5 text-[9.5px] font-medium text-foreground transition-colors hover:bg-muted"
                     title={`Reconcile ${card.name}`}
                     data-reconcile-link={card.bankAccountId}
                   >
@@ -238,7 +238,7 @@ export function BankSummaryCards({
                 ) : (
                   <Link
                     href="/banking"
-                    className="shrink-0 rounded border border-dashed border-[#E2E8F0] px-1.5 py-0.5 text-[9.5px] text-gray-500 transition-colors hover:bg-[#F1F5F9]"
+                    className="shrink-0 rounded border border-dashed border-border px-1.5 py-0.5 text-[9.5px] text-muted-foreground transition-colors hover:bg-muted"
                     title="No bank feed yet — connect one or upload a statement"
                   >
                     Set up

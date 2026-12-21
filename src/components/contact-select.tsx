@@ -117,7 +117,7 @@ export function ContactSelect({
           >
             <Check className={cn('mr-2 size-3', String(value) === String(c.id) ? 'opacity-100' : 'opacity-0')} />
             <span className="truncate flex-1">{c.name}</span>
-            {c.entityId == null && <span className="ml-2 text-[9px] text-gray-400">Shared</span>}
+            {c.entityId == null && <span className="ml-2 text-[9px] text-muted-foreground/70">Shared</span>}
             {c.entityId != null && entityId != null && Number(c.entityId) !== Number(entityId) && (
               <span className="ml-2 shrink-0 text-[9px] text-blue-700" data-other-entity>{entityNameOf ? entityNameOf(Number(c.entityId)) : `Entity ${c.entityId}`}</span>
             )}

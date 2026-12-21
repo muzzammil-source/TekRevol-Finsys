@@ -2,6 +2,37 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Theme boot (2026-12-21). First thing in <head>, so the class is on
+      <html> before the stylesheet below can paint anything -- the page
+      never renders light and then snaps to dark. Inline and blocking on
+      purpose: an external file, a module script or anything deferred
+      would paint first and defeat the point. (Vite hoists the bundle into
+      <head> too; being above it here keeps the order explicit rather than
+      relying on module scripts happening to be deferred.)
+
+      Deliberately duplicates a few lines of src/lib/theme.tsx rather than
+      importing them -- the import would be the very round trip this avoids.
+      The storage key must stay in step with THEME_STORAGE_KEY there.
+    -->
+    <script>
+      (function () {
+        try {
+          var stored = window.localStorage.getItem('finsys-theme');
+          var theme = (stored === 'light' || stored === 'dark' || stored === 'system') ? stored : 'system';
+          var dark = theme === 'dark' || (theme === 'system'
+            && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          if (dark) root.classList.add('dark');
+          // Makes the browser's own chrome -- scrollbars, form controls, the
+          // overscroll canvas -- match before any CSS has loaded.
+          root.style.colorScheme = dark ? 'dark' : 'light';
+          root.dataset.theme = dark ? 'dark' : 'light';
+        } catch (e) {
+          /* Storage blocked: fall through to light, which is the CSS default. */
+        }
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>TekRevol FinSys</title>
     <meta name="description" content="TekRevol FinSys — Finance Management System" />

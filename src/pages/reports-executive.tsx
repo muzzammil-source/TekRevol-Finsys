@@ -121,7 +121,7 @@ export default function ReportsExecutive() {
           reachable by deep link now, and keep their own sub-nav. */}
       <PageHeader title="Dashboard" description="High-level KPIs derived live from posted GL journal entries" />
       <PageContent>
-        <div className="border border-gray-100 rounded-2xl bg-white shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="border border-border rounded-2xl bg-card shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="text-xs font-medium mb-1 block">Entity</label>
             <Select value={entityId} onValueChange={(v) => setEntityId(v === '__all' ? '' : v)}>
@@ -160,7 +160,7 @@ export default function ReportsExecutive() {
             {trailingMonths !== '12' && (
               <button
                 type="button"
-                className="rounded border border-blue-300 bg-white px-2 py-0.5 font-medium text-blue-900 hover:bg-blue-100"
+                className="rounded border border-blue-300 bg-card px-2 py-0.5 font-medium text-blue-900 hover:bg-blue-100"
                 onClick={() => setTrailingMonths('12')}
                 data-widen-window
               >

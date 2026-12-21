@@ -9,17 +9,17 @@ import { resetSessionQueries } from '@/lib/auth';
 
 function AuthCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+    <div className="flex min-h-screen items-center justify-center bg-muted/40 p-4">
+      <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm">
         <div className="mb-5 flex items-center gap-2.5">
           <img src="/logo.png" alt="" className="size-8 object-contain" />
           <div className="leading-tight">
-            <div className="text-[13px] font-bold tracking-tight text-gray-900">TekRevol FinSys</div>
-            <div className="text-[10px] uppercase tracking-wider text-gray-400">Finance Platform</div>
+            <div className="text-[13px] font-bold tracking-tight text-foreground">TekRevol FinSys</div>
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground/70">Finance Platform</div>
           </div>
         </div>
-        <h1 className="text-lg font-semibold text-gray-900">{title}</h1>
-        <p className="mb-4 mt-1 text-xs text-gray-500">{subtitle}</p>
+        <h1 className="text-lg font-semibold text-foreground">{title}</h1>
+        <p className="mb-4 mt-1 text-xs text-muted-foreground">{subtitle}</p>
         {children}
       </div>
     </div>
@@ -29,7 +29,7 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle: stri
 function Field({ label, ...props }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-medium text-gray-700">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-foreground/80">{label}</span>
       <Input {...props} />
     </label>
   );
@@ -69,7 +69,7 @@ export function LoginScreen() {
         </Button>
         <button
           type="button"
-          className="w-full text-center text-xs text-gray-500 hover:underline"
+          className="w-full text-center text-xs text-muted-foreground hover:underline"
           onClick={() => setForgot(true)}
         >
           Forgot password?
@@ -107,7 +107,7 @@ export function ForgotPasswordScreen({ initialEmail = '', onBack }: { initialEma
         <Button type="submit" className="w-full" disabled={request.isPending || !email}>
           {request.isPending ? 'Sending…' : 'Send reset link'}
         </Button>
-        <button type="button" className="w-full text-center text-xs text-gray-500 hover:underline" onClick={onBack}>
+        <button type="button" className="w-full text-center text-xs text-muted-foreground hover:underline" onClick={onBack}>
           Back to sign in
         </button>
       </form>
@@ -143,14 +143,14 @@ export function ResetPasswordScreen({ token }: { token: string }) {
       <form onSubmit={submit} className="space-y-3">
         <Field label="New password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus required />
         <Field label="Confirm new password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-        <p className="text-[11px] text-gray-500">{PASSWORD_HINT}</p>
+        <p className="text-[11px] text-muted-foreground">{PASSWORD_HINT}</p>
         {error && <div role="alert" className="text-xs text-red-700">{error}</div>}
         <Button type="submit" className="w-full" disabled={reset.isPending || !password}>
           {reset.isPending ? 'Saving…' : 'Save password & sign in'}
         </Button>
         <button
           type="button"
-          className="w-full text-center text-xs text-gray-500 hover:underline"
+          className="w-full text-center text-xs text-muted-foreground hover:underline"
           onClick={() => { window.location.href = import.meta.env.BASE_URL || '/'; }}
         >
           Back to sign in
@@ -186,7 +186,7 @@ export function SetupScreen() {
         <Field label="Email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
         <Field label="Password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <Field label="Confirm password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-        <p className="text-[11px] text-gray-500">{PASSWORD_HINT}</p>
+        <p className="text-[11px] text-muted-foreground">{PASSWORD_HINT}</p>
         {error && <div role="alert" className="text-xs text-red-700">{error}</div>}
         <Button type="submit" className="w-full" disabled={bootstrap.isPending || !fullName || !email || !password}>
           {bootstrap.isPending ? 'Creating…' : 'Create admin & sign in'}
@@ -221,14 +221,14 @@ export function ChangePasswordScreen({ name }: { name: string }) {
         <Field label="Temporary password" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} autoFocus required />
         <Field label="New password" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNew(e.target.value)} required />
         <Field label="Confirm new password" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
-        <p className="text-[11px] text-gray-500">{PASSWORD_HINT}</p>
+        <p className="text-[11px] text-muted-foreground">{PASSWORD_HINT}</p>
         {error && <div role="alert" className="text-xs text-red-700">{error}</div>}
         <Button type="submit" className="w-full" disabled={change.isPending}>
           {change.isPending ? 'Saving…' : 'Save password'}
         </Button>
         <button
           type="button"
-          className="w-full text-center text-xs text-gray-500 hover:underline"
+          className="w-full text-center text-xs text-muted-foreground hover:underline"
           onClick={() => logout.mutate(undefined, { onSettled: () => { resetSessionQueries(queryClient); } })}
         >
           Sign out

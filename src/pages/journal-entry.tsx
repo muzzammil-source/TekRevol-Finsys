@@ -574,7 +574,7 @@ export default function JournalEntryPage() {
               <Input type="date" value={transactionDate} onChange={(e) => setTransactionDate(e.target.value)} className="h-9 w-40" aria-label="Date" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium">Reference # <span className="font-normal text-gray-400">(optional)</span></span>
+              <span className="mb-1 block text-xs font-medium">Reference # <span className="font-normal text-muted-foreground/70">(optional)</span></span>
               <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="e.g. ADJ-2026-04" className="h-9 w-48" aria-label="Reference" />
             </label>
             <label className="block w-44" data-je-header-entity>
@@ -587,7 +587,7 @@ export default function JournalEntryPage() {
               </Select>
             </label>
             <label className="block flex-1 min-w-[220px]">
-              <span className="mb-1 block text-xs font-medium">Description <span className="font-normal text-gray-400">(optional)</span></span>
+              <span className="mb-1 block text-xs font-medium">Description <span className="font-normal text-muted-foreground/70">(optional)</span></span>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this entry records" className="h-9" aria-label="Description" />
             </label>
           </div>

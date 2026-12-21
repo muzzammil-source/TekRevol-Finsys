@@ -117,7 +117,7 @@ export function GLAccountSelect({
                       filter is unchanged. */}
                   <span className="truncate flex-1">{a.name}</span>
                   {!a.entityId && (
-                    <Badge variant="outline" className="ml-2 border-transparent bg-gray-100 text-gray-500 text-[9px]">
+                    <Badge variant="outline" className="ml-2 border-transparent bg-muted text-muted-foreground text-[9px]">
                       Shared
                     </Badge>
                   )}

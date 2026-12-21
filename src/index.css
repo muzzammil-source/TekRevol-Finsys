@@ -147,6 +147,13 @@
   /* 8px cards (rounded-lg), 6px controls (rounded-md), 4px (rounded-sm). */
   --radius: 0.5rem;
 
+  /* Tells the browser to paint ITS furniture light -- scrollbars, the
+     overscroll canvas, native form controls (2026-12-21). */
+  color-scheme: light;
+  --scrollbar-thumb: 214 20% 82%;
+  --scrollbar-thumb-hover: 215 16% 70%;
+  --scrollbar-track: transparent;
+
   --shadow-2xs: 0px 1px 0px 0px rgba(15,23,42,0.04);
   --shadow-xs: 0px 1px 2px 0px rgba(15,23,42,0.05);
   --shadow-sm: 0px 1px 2px 0px rgba(15,23,42,0.06), 0px 1px 3px 0px rgba(15,23,42,0.04);
@@ -224,6 +231,46 @@
   --tint-positive-foreground: 141 79% 85%;
   --tint-negative: 0 50% 20%;
   --tint-negative-foreground: 0 93% 90%;
+
+  color-scheme: dark;
+  --scrollbar-thumb: 216 20% 28%;
+  --scrollbar-thumb-hover: 216 18% 38%;
+  --scrollbar-track: transparent;
+}
+
+/* The stock shadcn dark block paints --card the SAME colour as
+   --background, so every card on a dashboard dissolves into the page and
+   the whole layout loses its structure. FinSys is card-dense -- KPI tiles,
+   chart cards, table surfaces -- so cards, popovers and the sidebar are
+   lifted a step above the canvas and given a visible edge (2026-12-21). */
+.dark {
+  --background: 222 47% 7%;
+  --card: 222 40% 11%;
+  --card-border: 216 30% 20%;
+  --popover: 222 40% 12%;
+  --popover-border: 216 30% 22%;
+  --border: 216 30% 20%;
+  --sidebar: 222 44% 9%;
+  --sidebar-border: 216 30% 20%;
+  --sidebar-accent: 217 33% 17%;
+  --muted: 217 33% 16%;
+  --muted-foreground: 215 18% 68%;
+  --secondary: 217 33% 16%;
+  --accent: 217 33% 17%;
+  --input: 216 30% 24%;
+  --ring: 213 27% 44%;
+
+  /* A destructive that is actually legible on a dark card -- the stock
+     0 62.8% 30.6% is near-black against it. */
+  --destructive: 0 72% 51%;
+  --destructive-foreground: 210 20% 98%;
+
+  --shadow-2xs: 0px 1px 0px 0px rgba(0,0,0,0.3);
+  --shadow-xs: 0px 1px 2px 0px rgba(0,0,0,0.4);
+  --shadow-sm: 0px 1px 2px 0px rgba(0,0,0,0.5), 0px 1px 3px 0px rgba(0,0,0,0.35);
+  --shadow: 0px 4px 6px -1px rgba(0,0,0,0.5), 0px 2px 4px -1px rgba(0,0,0,0.35);
+  --shadow-md: 0px 10px 15px -3px rgba(0,0,0,0.5), 0px 4px 6px -2px rgba(0,0,0,0.3);
+  --shadow-lg: 0px 20px 25px -5px rgba(0,0,0,0.55), 0px 10px 10px -5px rgba(0,0,0,0.3);
 }
 
 @layer base {
@@ -246,4 +293,146 @@
     color: hsl(var(--muted-foreground));
     pointer-events: none;
   }
+}
+/* Scrollbars (2026-12-21). `color-scheme` already makes the browser paint
+   its default scrollbar dark, which is most of the job and is what Firefox
+   and Safari use. These rules only restyle the WebKit/Chromium scrollbar so
+   it matches the app's own surfaces rather than the OS default grey. */
+@layer base {
+  * {
+    scrollbar-color: hsl(var(--scrollbar-thumb)) var(--scrollbar-track);
+    scrollbar-width: thin;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--scrollbar-thumb));
+    border-radius: 9999px;
+    /* An inset border keeps the thumb from touching the gutter edges. */
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--scrollbar-thumb-hover));
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+/* ---------------------------------------------------------------------
+   Status palette under Night (2026-12-21).
+
+   FinSys signals meaning with Tailwind's own colour scales rather than
+   semantic tokens: a variance is `text-red-700`, an unreconciled warning
+   `bg-amber-50 text-amber-800`, a posted badge `bg-emerald-50
+   text-emerald-700`. There are ~250 such utilities across the pages.
+
+   Tailwind 4 compiles each of them to `color: var(--color-red-700)`, so
+   the whole set can be re-pointed here instead of being edited in 30
+   files -- and, more to the point, instead of every future page having to
+   remember a `dark:` variant. A new screen that writes `text-red-700`
+   gets a legible dark mode for free.
+
+   The inversion: the light tints used as backgrounds (-50, -100, -200)
+   become dark, low-chroma surfaces, and the dark shades used as text
+   (-600, -700, -800) become light, so a `bg-red-50 text-red-700` pill
+   stays a red pill with red text in both modes. Lightness targets are
+   held roughly constant per step across hues so the families stay
+   visually consistent with each other.
+
+   The mid shades (-400, -500, -600) are deliberately left alone. -400 and
+   -500 are icons and chart marks that already read on either background;
+   -600 is the shade that gets used BOTH ways -- `text-emerald-600` for a
+   figure and `bg-green-600 text-white` for a solid badge -- so lightening
+   it would fix the text and wreck the badge. Tailwind's own -600 is
+   mid-tone and legible against either canvas, which is why it can be left
+   as it is. */
+.dark {
+  /* red */
+  --color-red-50: oklch(21% 0.045 27.5);
+  --color-red-100: oklch(26% 0.062 27.5);
+  --color-red-200: oklch(33% 0.082 27.5);
+  --color-red-700: oklch(78% 0.135 27.5);
+  --color-red-800: oklch(84% 0.105 27.5);
+
+  /* rose */
+  --color-rose-50: oklch(21% 0.045 16.4);
+  --color-rose-100: oklch(26% 0.062 16.4);
+  --color-rose-200: oklch(33% 0.082 16.4);
+  --color-rose-700: oklch(78% 0.130 16.4);
+  --color-rose-800: oklch(84% 0.100 16.4);
+
+  /* orange */
+  --color-orange-50: oklch(21% 0.040 47.6);
+  --color-orange-100: oklch(26% 0.055 47.6);
+  --color-orange-200: oklch(33% 0.075 47.6);
+  --color-orange-700: oklch(80% 0.120 47.6);
+  --color-orange-800: oklch(86% 0.095 47.6);
+
+  /* amber */
+  --color-amber-50: oklch(21% 0.035 70.1);
+  --color-amber-100: oklch(26% 0.050 70.1);
+  --color-amber-200: oklch(33% 0.068 70.1);
+  --color-amber-700: oklch(84% 0.110 70.1);
+  --color-amber-800: oklch(89% 0.090 70.1);
+
+  /* yellow */
+  --color-yellow-50: oklch(21% 0.033 86.0);
+  --color-yellow-100: oklch(26% 0.048 86.0);
+  --color-yellow-200: oklch(33% 0.065 86.0);
+  --color-yellow-700: oklch(86% 0.105 86.0);
+  --color-yellow-800: oklch(90% 0.085 86.0);
+
+  /* green */
+  --color-green-50: oklch(21% 0.035 149.6);
+  --color-green-100: oklch(26% 0.050 149.6);
+  --color-green-200: oklch(33% 0.068 149.6);
+  --color-green-700: oklch(80% 0.115 149.6);
+  --color-green-800: oklch(86% 0.092 149.6);
+
+  /* emerald */
+  --color-emerald-50: oklch(21% 0.035 162.5);
+  --color-emerald-100: oklch(26% 0.050 162.5);
+  --color-emerald-200: oklch(33% 0.068 162.5);
+  --color-emerald-700: oklch(80% 0.112 162.5);
+  --color-emerald-800: oklch(86% 0.090 162.5);
+
+  /* blue */
+  --color-blue-50: oklch(21% 0.042 259.8);
+  --color-blue-100: oklch(26% 0.058 259.8);
+  --color-blue-200: oklch(33% 0.078 259.8);
+  --color-blue-700: oklch(80% 0.115 259.8);
+  --color-blue-800: oklch(86% 0.090 259.8);
+
+  /* sky */
+  --color-sky-50: oklch(21% 0.040 232.7);
+  --color-sky-100: oklch(26% 0.055 232.7);
+  --color-sky-200: oklch(33% 0.075 232.7);
+  --color-sky-700: oklch(81% 0.110 232.7);
+  --color-sky-800: oklch(86% 0.088 232.7);
+
+  /* indigo */
+  --color-indigo-50: oklch(21% 0.045 277.0);
+  --color-indigo-100: oklch(26% 0.062 277.0);
+  --color-indigo-200: oklch(33% 0.082 277.0);
+  --color-indigo-700: oklch(80% 0.118 277.0);
+  --color-indigo-800: oklch(86% 0.094 277.0);
+
+  /* violet */
+  --color-violet-50: oklch(21% 0.045 293.0);
+  --color-violet-100: oklch(26% 0.062 293.0);
+  --color-violet-200: oklch(33% 0.082 293.0);
+  --color-violet-700: oklch(81% 0.118 293.0);
+  --color-violet-800: oklch(86% 0.094 293.0);
 }

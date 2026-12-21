@@ -9,7 +9,7 @@ export function EntityBadge({ entity }: { entity: string }) {
       case 'UAE': return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-300 hover:bg-emerald-100';
       case 'PK': return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-300 hover:bg-amber-100';
       case 'BUZZFLICK': return 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-300 hover:bg-purple-100';
-      default: return 'bg-gray-100 text-gray-800 hover:bg-gray-100';
+      default: return 'bg-muted text-foreground hover:bg-muted';
     }
   };
 
@@ -22,7 +22,7 @@ export function RevenueTypeBadge({ type }: { type: string }) {
       case 'Fresh': return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400';
       case 'Recurring': return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
       case 'Upsell': return 'bg-violet-100 text-violet-800 dark:bg-violet-900/30 dark:text-violet-400';
-      default: return 'bg-gray-100 text-gray-800';
+      default: return 'bg-muted text-foreground';
     }
   };
   return (
