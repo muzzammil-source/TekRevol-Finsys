@@ -20,8 +20,14 @@ import { backupConfigFor, listBackups, runBackup, scheduleBackups } from "./back
 import {
   attributionFallbackEntity,
   classifyScopeChange,
+  classifyTypeChange,
+  reclassifiedDefaults,
   scopeChangeBlocker,
+  statementForType,
+  typeChangeBlocker,
+  typeChangeIntegrity,
   type AccountHistoryFacts,
+  type AccountTypeFacts,
 } from "./account-scope";
 import {
   Configuration,
@@ -7585,6 +7591,37 @@ function attributeOrphanedEntries(accountId: number, fallbackEntityId: number): 
   return orphans.length;
 }
 
+// What the database knows about an account for the Main Type rules.
+function accountTypeFacts(accountId: number, row: any): AccountTypeFacts {
+  return {
+    postedLines: (db
+      .prepare("SELECT COUNT(*) n FROM journal_lines WHERE accountId = ?")
+      .get(accountId) as { n: number }).n,
+    hasBankFeed: (db
+      .prepare("SELECT COUNT(*) n FROM bank_accounts WHERE glAccountId = ?")
+      .get(accountId) as { n: number }).n > 0,
+    category: String(row?.category || ""),
+    subType: String(row?.subType || ""),
+  };
+}
+
+// An account's posted debit and credit totals in USD. These are what a type
+// change cannot alter, so they are the evidence that the trial balance still
+// foots afterwards.
+function accountPostedTotals(accountId: number): { debitUsd: number; creditUsd: number; postedLines: number } {
+  const r = db
+    .prepare(
+      `SELECT COALESCE(SUM(jl.debit  * COALESCE(jl.exchangeRate, 1)), 0) AS debitUsd,
+              COALESCE(SUM(jl.credit * COALESCE(jl.exchangeRate, 1)), 0) AS creditUsd,
+              COUNT(*) AS postedLines
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.journalEntryId
+        WHERE jl.accountId = ? AND je.status = 'Posted'`,
+    )
+    .get(accountId) as any;
+  return { debitUsd: r.debitUsd || 0, creditUsd: r.creditUsd || 0, postedLines: r.postedLines || 0 };
+}
+
 function accountUsage(accountId: number) {
   const n = (sql: string) => (db.prepare(sql).get(accountId) as { n: number }).n;
   return {
@@ -7724,21 +7761,37 @@ app.put("/api/accounts/:id", (req, res) => {
     !!subTypeRaw && normalizeCategoryKey(subTypeRaw) !== normalizeCategoryKey(existing.subType || "");
   const categoryHint =
     req.body.category !== undefined ? req.body.category : subTypeChanged ? "" : existing.category;
-  const category = deriveCategory(nextSubType, categoryHint);
+  let nextSubTypeFinal = nextSubType;
+  let category = deriveCategory(nextSubType, categoryHint);
+  // A Main Type change the caller did not qualify with a Sub-Type has to drop
+  // the old one, or a Liability's "Accrued Liabilities" / "Payables" rides
+  // along onto an Expense account and puts a Balance Sheet heading on a P&L
+  // row. reclassifiedDefaults explains why the replacement is Uncategorized
+  // rather than a guess -- every category that carries weight would be the
+  // wrong thing to assume.
+  const typeOnlyChange = type !== existing.type && !subTypeRaw && req.body.category === undefined;
+  if (typeOnlyChange) {
+    const defaults = reclassifiedDefaults(classifyTypeChange(existing.type, type));
+    if (defaults) {
+      nextSubTypeFinal = defaults.subType;
+      category = defaults.category;
+    }
+  }
   const accountId = Number(req.params.id);
   const nextParentId = req.body.parentId !== undefined ? normalizeParentId(req.body.parentId) : existing.parentId;
 
-  // Statutory lock on Main Type: once lines are posted, changing it would
-  // silently move past amounts between the P&L and the Balance Sheet.
+  // Main Type. Until 2026-12-21 any posted line froze this outright. The
+  // reclassification it was guarding against is real -- prior periods ARE
+  // restated -- but it is also exactly what someone fixing a misclassified
+  // account is asking for, and the arithmetic survives it: no report stores
+  // an account's type, so every posted line moves to the new type at once,
+  // and debits and credits are untouched. See server/account-scope.ts.
   const typeChanged = type !== existing.type;
   const entityChanged = (nextEntityId ?? null) !== (existing.entityId ?? null);
+  const typeChange = classifyTypeChange(existing.type, type);
   if (typeChanged) {
-    const usage = accountUsage(accountId);
-    if (usage.journalLines > 0) {
-      return res.status(409).json({
-        error: `This account has ${usage.journalLines} posted journal line(s), so its Main Type can't change — that would reclassify past periods. Create a new account and deactivate this one instead.`,
-      });
-    }
+    const blocker = typeChangeBlocker(typeChange, accountTypeFacts(accountId, existing));
+    if (blocker) return res.status(409).json({ error: blocker });
   }
 
   // Entity scope. Until 2026-12-17 this shared the Main Type lock above, so
@@ -7775,6 +7828,10 @@ app.put("/api/accounts/:id", (req, res) => {
     // naming its old entity, or the reverse -- is not a state worth being
     // able to reach.
     let entriesAttributed = 0;
+    // Read the posted totals BEFORE the update. They are invariant across a
+    // type change -- that is the whole point of reporting them -- so reading
+    // them first also proves they were not produced by the new type.
+    const postedTotals = typeChanged ? accountPostedTotals(accountId) : null;
     const runAccountUpdate = () => db.prepare(
       "UPDATE accounts SET code=?,category=?,name=?,type=?,description=?,subType=?,entityId=?,isActive=?,parentId=?,hideFromDashboard=? WHERE id=?",
     ).run(
@@ -7783,7 +7840,7 @@ app.put("/api/accounts/:id", (req, res) => {
       name,
       type,
       nextDescription || "",
-      nextSubType || "",
+      nextSubTypeFinal || "",
       nextEntityId,
       nextIsActive,
       nextParentId ?? null,
@@ -7807,28 +7864,50 @@ app.put("/api/accounts/:id", (req, res) => {
     });
     applyUpdate();
     const updated = db.prepare("SELECT * FROM accounts WHERE id=?").get(req.params.id) as any;
-    // Reported so the UI can say what the conversion actually did rather
-    // than leaving the user to wonder what happened to the history.
-    res.json(
-      entityChanged
-        ? {
-            ...updated,
-            entityScopeChange: {
-              kind: scopeChange.kind,
-              previousEntityId: existing.entityId ?? null,
-              entityId: nextEntityId ?? null,
-              postedLinesPreserved: historyFacts?.postedLines ?? 0,
-              postingEntityIds: historyFacts?.postingEntityIds ?? [],
-              bankFeedsPreserved: historyFacts?.bankFeedEntityIds.length ?? 0,
-              entriesAttributed,
-            },
-          }
-        : updated,
-    );
+    // Reported so the UI can say what the change actually did rather than
+    // leaving the user to wonder what happened to the history.
+    const payload: any = { ...updated };
+    if (entityChanged) {
+      payload.entityScopeChange = {
+        kind: scopeChange.kind,
+        previousEntityId: existing.entityId ?? null,
+        entityId: nextEntityId ?? null,
+        postedLinesPreserved: historyFacts?.postedLines ?? 0,
+        postingEntityIds: historyFacts?.postingEntityIds ?? [],
+        bankFeedsPreserved: historyFacts?.bankFeedEntityIds.length ?? 0,
+        entriesAttributed,
+      };
+    }
+    if (typeChanged && postedTotals) {
+      const integrity = typeChangeIntegrity(typeChange, postedTotals)!;
+      payload.typeChange = {
+        ...integrity,
+        // Said plainly, because it is the one consequence that is not
+        // reversible by reading a different report: a statement printed
+        // before this change will not match one printed after it.
+        note:
+          integrity.linesReclassified > 0
+            ? `${integrity.linesReclassified} posted line(s) now report as ${change(integrity)}. Debits and credits are unchanged, so the trial balance still foots and the Balance Sheet still balances — but any ${integrity.fromStatement} or ${integrity.toStatement} already issued for a past period will no longer match.`
+            : "No posted lines, so nothing was reclassified.",
+        subTypeCleared: typeOnlyChange,
+        categoryNowUncategorized: typeOnlyChange,
+        setSubTypeHint: typeOnlyChange
+          ? "Sub-Type was cleared and the category set to Uncategorized, because the old one belonged to the previous Main Type. Set the right Sub-Type so the account groups correctly."
+          : undefined,
+      };
+    }
+    res.json(payload);
   } catch (err: any) {
     res.status(400).json({ error: err.message || "Failed to update account" });
   }
 });
+
+// One line of English for the type-change summary above.
+function change(i: { previousType: string; type: string; movedBetweenStatements: boolean; toStatement: string }): string {
+  return i.movedBetweenStatements
+    ? `${i.type} on the ${i.toStatement} instead of ${i.previousType}`
+    : `${i.type} instead of ${i.previousType}`;
+}
 
 // Delete only an account nothing references (2026-09-16). Previously this
 // deleted unconditionally: a used account hit a raw FOREIGN KEY error (an

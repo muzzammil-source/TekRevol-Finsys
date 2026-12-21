@@ -5284,3 +5284,62 @@ footing in each scope. All three refusals fired.
 
 `pnpm run typecheck` clean, 48/48 tests, `pnpm run build` clean.
 Docs updated: `docs/API.md`, `docs/DATA-MODEL.md`.
+
+---
+
+## 2026-12-21 — Changing an account's Main Type with posted history — COMPLETED
+
+**The mirror image of the entity work above.** `accounts.entityId` is read by
+no report, so widening it moves nothing. `accounts.type` is read by *every*
+report, and no journal line records the type it was posted under:
+
+- `queryPostedLines` / `queryPostedLinesMonthly` select `a.type IN (...)`,
+  which is what puts a line on the Balance Sheet or in the P&L;
+- `summarizeByAccount` takes the normal-balance side from `r.type`;
+- `computeNetIncomeUsd` feeds Retained Earnings from the same rows.
+
+So changing the type reclassifies every posted line **at once, with no
+backfill to run** — there is no stale type to migrate, which is what makes
+this possible. The lock removed here was guarding a real consequence
+(prior periods ARE restated) but blocking the legitimate case of fixing a
+misclassified account.
+
+**Why the books survive it.** Debits and credits are untouched, so the
+trial balance cannot stop footing. And what leaves one side of A = L + E
+arrives in Retained Earnings on the other: a Liability with a 50,000 credit
+balance becomes an expense of −50,000, so liabilities fall 50,000, net
+income rises 50,000, equity rises 50,000, and L + E is unchanged.
+
+**Three refusals, each for a thing that reads the type.** An account a bank
+feed posts into, or one categorised `Cash & Equivalents`, may not leave
+Asset — cash on hand, the cash-flow statement and the runway are computed
+from those. An `Intercompany Clearing` account must stay Asset or Liability,
+since the report pairs Due From with Due To by type.
+
+**The stale-category trap, closed.** A type change with no Sub-Type supplied
+clears the Sub-Type and sets the category to `Uncategorized`. Keeping the
+old one put a Liability's `Payables` heading on a P&L row. It is not a guess
+at the right bucket on purpose: `Cash & Equivalents`, `Intercompany` and
+`Cost of Goods Sold` each change a total, so assuming any of them would be
+worse than saying nothing. The response says to set the Sub-Type.
+
+**Verified end to end** on a Liability with two posted lines (60,000 accrued,
+10,000 settled — a 50,000 credit balance) in a book with 90,000 of revenue.
+Flipping it to Expense: trial balance 140,000/140,000 before AND after;
+Balance Sheet `balanced: true` both times; liabilities 50,000 → 0; net income
+90,000 → 140,000; retained earnings 90,000 → 140,000; the net-income delta
+equalled the retained-earnings delta; liabilities delta + equity delta = 0;
+assets unchanged. The account left the liabilities section and appeared under
+operating expenses at −50,000 with category `Payables` → `Uncategorized`.
+Changing it back **restored every figure exactly**. Live refusals confirmed
+for a Cash & Equivalents head and an Intercompany Clearing head, with
+Asset ↔ Liability still allowed on the latter.
+
+**Caveat recorded for the user:** a credit-balance liability reclassified as
+an expense reads as a NEGATIVE expense (a contra), which is correct
+arithmetic but probably not what someone wants if the intent was a positive
+cost — that needs re-posting, not reclassifying. The account also keeps its
+old code band (a 2xxx Expense), which is cosmetic only.
+
+`pnpm run typecheck` clean, 63/63 tests, `pnpm run build` clean.
+Docs updated: `docs/API.md`, `docs/DATA-MODEL.md`.

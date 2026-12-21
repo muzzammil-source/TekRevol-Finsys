@@ -90,3 +90,158 @@ test("only a widening carries a previous entity to attribute to", () => {
   assert.equal(attributionFallbackEntity(classifyScopeChange(7, 9)), null);
   assert.equal(attributionFallbackEntity(classifyScopeChange(7, 7)), null);
 });
+
+// --- Main Type -------------------------------------------------------------
+
+import {
+  classifyTypeChange,
+  isCreditNormal,
+  reclassifiedDefaults,
+  statementForType,
+  typeChangeBlocker,
+  typeChangeIntegrity,
+  type AccountTypeFacts,
+} from "./account-scope";
+
+const tfacts = (over: Partial<AccountTypeFacts> = {}): AccountTypeFacts => ({
+  postedLines: 0,
+  hasBankFeed: false,
+  category: "",
+  subType: "",
+  ...over,
+});
+
+test("a type change with posted history is allowed", () => {
+  // The reclassification is the point; posted lines are not a reason to refuse.
+  assert.equal(
+    typeChangeBlocker(classifyTypeChange("Liability", "Expense"), tfacts({ postedLines: 130 })),
+    null,
+  );
+});
+
+test("an unchanged type is never blocked", () => {
+  assert.equal(
+    typeChangeBlocker(classifyTypeChange("Asset", "Asset"), tfacts({ hasBankFeed: true, category: "Cash & Equivalents" })),
+    null,
+  );
+});
+
+test("an account with a bank feed may not leave Asset", () => {
+  const b = typeChangeBlocker(classifyTypeChange("Asset", "Expense"), tfacts({ hasBankFeed: true }));
+  assert.ok(b && /bank feed/.test(b));
+});
+
+test("a bank feed does not block a change between two non-Asset types", () => {
+  // Can't happen today, but the rule should be about leaving Asset, not about
+  // owning a feed.
+  assert.equal(typeChangeBlocker(classifyTypeChange("Liability", "Expense"), tfacts({ hasBankFeed: true })), null);
+});
+
+test("a Cash & Equivalents account may not leave Asset", () => {
+  const b = typeChangeBlocker(classifyTypeChange("Asset", "Expense"), tfacts({ category: "Cash & Equivalents" }));
+  assert.ok(b && /cash on hand/.test(b));
+});
+
+test("the cash guard ignores case and spacing", () => {
+  assert.ok(typeChangeBlocker(classifyTypeChange("Asset", "Expense"), tfacts({ category: "  cash &   equivalents " })));
+});
+
+test("an intercompany clearing account may move between Asset and Liability but no further", () => {
+  const ic = tfacts({ subType: "Intercompany Clearing" });
+  assert.equal(typeChangeBlocker(classifyTypeChange("Asset", "Liability"), ic), null);
+  assert.ok(typeChangeBlocker(classifyTypeChange("Liability", "Expense"), ic));
+  assert.ok(typeChangeBlocker(classifyTypeChange("Asset", "Equity"), ic));
+});
+
+test("statements and normal balance sides", () => {
+  assert.equal(statementForType("Asset"), "Balance Sheet");
+  assert.equal(statementForType("Liability"), "Balance Sheet");
+  assert.equal(statementForType("Equity"), "Balance Sheet");
+  assert.equal(statementForType("Revenue"), "Profit & Loss");
+  assert.equal(statementForType("Expense"), "Profit & Loss");
+  for (const t of ["Revenue", "Liability", "Equity"]) assert.equal(isCreditNormal(t), true);
+  for (const t of ["Asset", "Expense"]) assert.equal(isCreditNormal(t), false);
+});
+
+test("a reclassification clears the Sub-Type and never guesses a weighted category", () => {
+  const d = reclassifiedDefaults(classifyTypeChange("Liability", "Expense"));
+  assert.deepEqual(d, { subType: "", category: "Uncategorized" });
+  // Never one of the categories that changes a total.
+  assert.notEqual(d!.category, "Cash & Equivalents");
+  assert.notEqual(d!.category, "Cost of Goods Sold");
+  assert.notEqual(d!.category, "Intercompany");
+  assert.equal(reclassifiedDefaults(classifyTypeChange("Expense", "Expense")), null);
+});
+
+test("Liability -> Expense flips the sign and moves statements, leaving debits and credits alone", () => {
+  // A liability carrying a 50,000 credit balance.
+  const i = typeChangeIntegrity(classifyTypeChange("Liability", "Expense"), {
+    debitUsd: 10000,
+    creditUsd: 60000,
+    postedLines: 130,
+  })!;
+  assert.equal(i.totalDebitUsd, 10000);
+  assert.equal(i.totalCreditUsd, 60000);
+  assert.equal(i.balanceUsdUnderPreviousType, 50000); // credit-normal
+  assert.equal(i.balanceUsdUnderNewType, -50000); // debit-normal
+  assert.equal(i.normalBalanceFlipped, true);
+  assert.equal(i.movedBetweenStatements, true);
+  assert.equal(i.fromStatement, "Balance Sheet");
+  assert.equal(i.toStatement, "Profit & Loss");
+  assert.equal(i.linesReclassified, 130);
+  assert.equal(i.priorPeriodsRestated, true);
+  assert.equal(i.trialBalanceUnaffected, true);
+});
+
+test("the balance sheet still balances: what leaves one side arrives in retained earnings", () => {
+  // Liabilities fall by the credit balance; the P&L gains an expense of
+  // -50,000, so Retained Earnings (revenue - expenses) RISES by 50,000.
+  // Equity + Liabilities is unchanged, which is why A = L + E survives.
+  const i = typeChangeIntegrity(classifyTypeChange("Liability", "Expense"), {
+    debitUsd: 10000,
+    creditUsd: 60000,
+    postedLines: 130,
+  })!;
+  const liabilitiesRemoved = i.balanceUsdUnderPreviousType; // 50000
+  const expenseAdded = i.balanceUsdUnderNewType; // -50000
+  const retainedEarningsDelta = -expenseAdded; // +50000
+  assert.equal(retainedEarningsDelta - liabilitiesRemoved, 0);
+});
+
+test("a same-side reclassification does not flip the sign", () => {
+  // Expense -> Asset: both debit-normal, but it leaves the P&L.
+  const i = typeChangeIntegrity(classifyTypeChange("Expense", "Asset"), {
+    debitUsd: 4200,
+    creditUsd: 0,
+    postedLines: 3,
+  })!;
+  assert.equal(i.normalBalanceFlipped, false);
+  assert.equal(i.balanceUsdUnderPreviousType, 4200);
+  assert.equal(i.balanceUsdUnderNewType, 4200);
+  assert.equal(i.movedBetweenStatements, true);
+});
+
+test("a reclassification within one statement is reported as such", () => {
+  const i = typeChangeIntegrity(classifyTypeChange("Liability", "Equity"), {
+    debitUsd: 0,
+    creditUsd: 1000,
+    postedLines: 2,
+  })!;
+  assert.equal(i.movedBetweenStatements, false);
+  assert.equal(i.normalBalanceFlipped, false);
+  assert.equal(i.fromStatement, "Balance Sheet");
+});
+
+test("an account with no history reports nothing restated", () => {
+  const i = typeChangeIntegrity(classifyTypeChange("Liability", "Expense"), {
+    debitUsd: 0,
+    creditUsd: 0,
+    postedLines: 0,
+  })!;
+  assert.equal(i.priorPeriodsRestated, false);
+  assert.equal(i.linesReclassified, 0);
+});
+
+test("no integrity report when the type did not change", () => {
+  assert.equal(typeChangeIntegrity(classifyTypeChange("Asset", "Asset"), { debitUsd: 1, creditUsd: 1, postedLines: 1 }), null);
+});
