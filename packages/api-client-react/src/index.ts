@@ -1219,3 +1219,152 @@ export function useDeletePlaidItem() {
       apiFetch(`/plaid/items/${id}`, { method: 'DELETE' }),
   });
 }
+
+// ===== CUSTOM REPORTING (2026-12-23) =====
+// The hub builds and reads user-defined reports. Note that there is no
+// hook for "save the computed figures": a live row's value only ever
+// arrives through useCustomReportResolve, which recomputes server-side on
+// every call. Nothing here can persist a derived number.
+
+export type CustomReportMetric = {
+  key: string;
+  label: string;
+  group: 'Profit & Loss' | 'Balance Sheet' | 'Cash';
+  statement: 'pnl' | 'bs';
+  description: string;
+};
+
+export type CustomReport = {
+  id: number;
+  name: string;
+  description: string;
+  entityId: number | null;
+  entityName?: string | null;
+  periodStart: string;
+  periodEnd: string;
+  createdByName?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  rowCount?: number;
+};
+
+export type CustomReportRow = {
+  id: number;
+  sectionId: number | null;
+  label: string;
+  sortOrder: number;
+  source: 'live' | 'manual';
+  liveKind: 'account' | 'metric' | null;
+  accountId: number | null;
+  metricKey: string | null;
+  manualValue: number | null;
+  note: string;
+  signMode: 'natural' | 'raw' | 'negate';
+  valueUpdatedAt: string | null;
+  valueUpdatedByUserId?: number | null;
+};
+
+export type ResolvedCustomReportRow = CustomReportRow & {
+  value: number | null;
+  resolvedFrom: 'live' | 'manual' | 'unresolved';
+  error: string | null;
+  valueUpdatedBy: string | null;
+  accountCode: string | null;
+  accountName: string | null;
+  accountType: string | null;
+  metricLabel: string | null;
+};
+
+export type CustomReportSection = { id: number; label: string; sortOrder: number; subtotal: boolean };
+
+export function useCustomReportMetrics(opts?: QueryOpts) {
+  return useQuery({
+    queryKey: opts?.query?.queryKey ?? ['custom-report-metrics'],
+    queryFn: () => apiFetch('/custom-reports/metrics') as Promise<{ metrics: CustomReportMetric[] }>,
+    // The catalogue is a constant of the build, not of the books.
+    staleTime: Infinity,
+  });
+}
+
+export function useCustomReports(opts?: QueryOpts) {
+  return useQuery({
+    queryKey: opts?.query?.queryKey ?? ['custom-reports'],
+    queryFn: () => apiFetch('/custom-reports') as Promise<CustomReport[]>,
+  });
+}
+
+export function useCustomReport(id: number | null, opts?: QueryOpts) {
+  return useQuery({
+    queryKey: opts?.query?.queryKey ?? ['custom-report', id],
+    queryFn: () => apiFetch(`/custom-reports/${id}`) as Promise<{
+      report: CustomReport; sections: CustomReportSection[]; rows: CustomReportRow[];
+    }>,
+    enabled: (opts?.query?.enabled ?? true) && !!id,
+  });
+}
+
+export function useCustomReportResolve(id: number | null, opts?: QueryOpts) {
+  return useQuery({
+    queryKey: opts?.query?.queryKey ?? ['custom-report-resolve', id],
+    queryFn: () => apiFetch(`/custom-reports/${id}/resolve`) as Promise<{
+      report: CustomReport;
+      entityScope: 'all' | number[];
+      currency: string;
+      resolvedAt: string;
+      sections: (CustomReportSection & { rows: ResolvedCustomReportRow[]; subtotalValue: number | null })[];
+      orphanRows: ResolvedCustomReportRow[];
+      grandTotal: number | null;
+      hasErrors: boolean;
+    }>,
+    enabled: (opts?.query?.enabled ?? true) && !!id,
+  });
+}
+
+/** Every mutation below invalidates the resolve key too: changing a
+ *  definition changes the figures it produces. */
+function useCustomReportMutation<TArgs>(fn: (args: TArgs) => Promise<unknown>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['custom-reports'] });
+      qc.invalidateQueries({ queryKey: ['custom-report'] });
+      qc.invalidateQueries({ queryKey: ['custom-report-resolve'] });
+    },
+  });
+}
+
+export function useCreateCustomReport() {
+  return useCustomReportMutation((data: Partial<CustomReport>) => jsonPost('/custom-reports', data));
+}
+export function useUpdateCustomReport() {
+  return useCustomReportMutation(({ id, ...data }: { id: number } & Partial<CustomReport>) =>
+    jsonPost(`/custom-reports/${id}`, data, 'PUT'));
+}
+export function useDeleteCustomReport() {
+  return useCustomReportMutation((id: number) => jsonPost(`/custom-reports/${id}`, undefined, 'DELETE'));
+}
+
+export function useCreateReportSection() {
+  return useCustomReportMutation(({ reportId, ...data }: { reportId: number; label?: string; subtotal?: boolean }) =>
+    jsonPost(`/custom-reports/${reportId}/sections`, data));
+}
+export function useUpdateReportSection() {
+  return useCustomReportMutation(({ id, ...data }: { id: number } & Partial<CustomReportSection>) =>
+    jsonPost(`/custom-report-sections/${id}`, data, 'PUT'));
+}
+export function useDeleteReportSection() {
+  return useCustomReportMutation((id: number) => jsonPost(`/custom-report-sections/${id}`, undefined, 'DELETE'));
+}
+
+export function useCreateReportRow() {
+  return useCustomReportMutation(({ reportId, ...data }: { reportId: number } & Partial<CustomReportRow>) =>
+    jsonPost(`/custom-reports/${reportId}/rows`, data));
+}
+export function useUpdateReportRow() {
+  return useCustomReportMutation(({ id, ...data }: { id: number } & Partial<CustomReportRow>) =>
+    jsonPost(`/custom-report-rows/${id}`, data, 'PUT'));
+}
+export function useDeleteReportRow() {
+  return useCustomReportMutation((id: number) => jsonPost(`/custom-report-rows/${id}`, undefined, 'DELETE'));
+}

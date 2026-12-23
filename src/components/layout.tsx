@@ -4,10 +4,13 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupConte
 import { Link, useLocation } from 'wouter';
 import {
   ArrowLeftRight, BookOpen, Building2, Coins, CreditCard, FileBarChart, FileUp, Gauge,
-  Landmark, List, ListChecks, LogOut, NotebookPen, Receipt, Scale, ShieldCheck, Users, Workflow,
+  Landmark, LayoutGrid, List, ListChecks, LogOut, NotebookPen, Receipt, Scale, ShieldCheck,
+  Users, Workflow,
 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { WorkspaceSwitcher } from '@/components/workspace-switcher';
+import { useWorkspace, type WorkspaceMode } from '@/lib/workspace';
 
 // Statutory / tax-accounting navigation (2026-09-11). The sidebar now
 // mirrors how a statutory accountant actually works through the books —
@@ -29,7 +32,7 @@ import { ThemeToggle } from '@/components/theme-toggle';
 // `disabled: true` marks a module with backend support but no screen yet —
 // shown greyed with a "Soon" chip rather than linking to a dead route, the
 // same convention the hub has used since Phase 1.
-const navGroups = [
+const accountingNav = [
   {
     label: 'Overview',
     items: [{ name: 'Dashboard', href: '/', icon: Gauge }],
@@ -86,6 +89,32 @@ const navGroups = [
   },
 ];
 
+// Custom Reporting's navigation (2026-12-23). Deliberately short: this
+// workspace is a hub plus the report you have open, not a second copy of
+// the application. The statutory screens stay reachable by URL while this
+// mode is selected — the mode changes what is OFFERED, never what is
+// permitted (see src/lib/workspace.tsx).
+const reportingNav = [
+  {
+    label: 'Custom Reporting',
+    items: [{ name: 'Reports', href: '/reporting', icon: LayoutGrid }],
+  },
+  {
+    // One way back, so the switcher is not the only exit.
+    label: 'Statutory',
+    items: [
+      { name: 'Dashboard', href: '/', icon: Gauge },
+      { name: 'Chart of Accounts', href: '/accounting/chart-of-accounts', icon: List },
+      { name: 'General Ledger', href: '/accounting/general-ledger', icon: BookOpen },
+    ],
+  },
+];
+
+const NAV_BY_MODE: Record<WorkspaceMode, typeof accountingNav> = {
+  accounting: accountingNav,
+  reporting: reportingNav as typeof accountingNav,
+};
+
 const ROLE_CHIP: Record<string, string> = {
   Admin: 'bg-foreground text-background',
   Manager: 'bg-blue-100 text-blue-800',
@@ -111,10 +140,11 @@ const ROUTE_ALIASES: Record<string, string> = {
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const { user, can, logout } = useAuth();
+  const { mode } = useWorkspace();
   // Hidden both by group (Settings) and per item (a single Admin-only entry
   // inside an otherwise open group, like Bank Reconciliation under Banking).
   // Hiding is convenience only — the server rule table is what enforces it.
-  const visibleGroups = navGroups
+  const visibleGroups = NAV_BY_MODE[mode]
     .filter((g: any) => !g.adminOnly || can('admin'))
     .map((g: any) => ({ ...g, items: g.items.filter((i: any) => !i.adminOnly || can('admin')) }))
     .filter((g: any) => g.items.length > 0);
@@ -131,6 +161,12 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 <div className="text-[13px] font-bold tracking-tight text-foreground">TekRevol FinSys</div>
                 <div className="text-[10px] uppercase tracking-wider text-muted-foreground/70">Finance Platform</div>
               </div>
+            </div>
+            {/* Workspace, directly under the branding. Day/Night stays in
+                the footer: one picks WHAT you are working on, the other how
+                it looks, and they persist independently. */}
+            <div className="mt-3">
+              <WorkspaceSwitcher />
             </div>
           </SidebarHeader>
 

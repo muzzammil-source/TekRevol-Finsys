@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from "@/lib/theme";
+import { WorkspaceProvider } from "@/lib/workspace";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import { Route, Switch, Router as WouterRouter } from "wouter";
@@ -26,6 +27,7 @@ import JournalEntry from "@/pages/journal-entry";
 import SplitRules from "@/pages/split-rules";
 import SettingsEntities from "@/pages/settings-entities";
 import TeamAccess from "@/pages/settings-team";
+import { CustomReportsHub, CustomReportView } from "@/pages/custom-reports";
 import { LoginScreen, SetupScreen, ChangePasswordScreen, ResetPasswordScreen } from "@/pages/auth-screens";
 import { AuthProvider, NoAccess, useAuth, useAuthEventListener } from "@/lib/auth";
 import { useAuthStatus, useMe } from "@workspace/api-client-react";
@@ -111,6 +113,13 @@ function Router() {
         <Route path="/accounts" component={Accounts} />
         <Route path="/exchange-rates">{() => <AdminOnly what="currency settings"><ExchangeRates /></AdminOnly>}</Route>
 
+        {/* Custom Reporting (2026-12-23). Additive: every statutory route
+            above is untouched, and these stay reachable from either
+            workspace mode -- the sidebar switcher changes what is offered,
+            not what resolves. */}
+        <Route path="/reporting" component={CustomReportsHub} />
+        <Route path="/reporting/:id">{(params) => <CustomReportView params={params} />}</Route>
+
         <Route component={NotFound} />
       </Switch>
     </AppLayout>
@@ -160,7 +169,11 @@ function App() {
           it puts on <html> (2026-12-21). */}
       <ThemeProvider>
       <TooltipProvider>
-        <AuthGate />
+        {/* Workspace mode is independent of the theme: separate provider,
+            separate storage key, neither reads the other. */}
+        <WorkspaceProvider>
+          <AuthGate />
+        </WorkspaceProvider>
         <Toaster />
       </TooltipProvider>
       </ThemeProvider>

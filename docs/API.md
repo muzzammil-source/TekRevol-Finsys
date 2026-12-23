@@ -317,3 +317,80 @@ routes resolve on refresh.
 - Bulk import takes a bare array; bulk delete takes `{ ids: [] }`.
 - Add the hook and invalidate the affected query keys in the same change.
 - Update this file.
+
+---
+
+## Custom Reporting (2026-12-23)
+
+User-built reports over the same posted ledger the statutory statements
+read. Rows source their figure either **live** from the books or from a
+number the user typed.
+
+**The invariant:** a live row's figure is computed on every request and
+stored nowhere. `custom_report_rows` has no column to cache one in, and no
+endpoint accepts one. Only `GET …/resolve` produces numbers (CLAUDE.md
+product rule 3). The rules live in `server/custom-report.ts`, which is pure
+and tested in `server/custom-report.test.ts`.
+
+| Method | Path | Capability |
+|---|---|---|
+| GET | `/api/custom-reports/metrics` | read |
+| GET | `/api/custom-reports` | read |
+| GET | `/api/custom-reports/:id` | read |
+| GET | `/api/custom-reports/:id/resolve` | read |
+| POST / PUT / DELETE | `/api/custom-reports[/:id]` | coa.write |
+| POST | `/api/custom-reports/:id/sections` | coa.write |
+| PUT / DELETE | `/api/custom-report-sections/:sectionId` | coa.write |
+| POST | `/api/custom-reports/:id/rows` | coa.write |
+| PUT / DELETE | `/api/custom-report-rows/:rowId` | coa.write |
+
+Writes use `coa.write` (Admin + Manager): a report definition is reporting
+structure, which is what that capability already gates elsewhere. A
+Bookkeeper or Auditor can open and export a report, not redefine it.
+
+**Entity scope.** A report carries its own scope in `custom_reports.entityId`
+(`NULL` = consolidated), so these routes carry no `entityQuery` marker —
+they check the report's own scope with `assertEntityAccess`. A consolidated
+report resolves, for a restricted user, over only the entities that user may
+see (`reportEntityIds()`), so it can never show an entity they could not
+open directly. A report scoped to an entity they cannot access is left out
+of the list and 403s on read.
+
+### `GET /api/custom-reports/:id/resolve`
+
+The only endpoint that returns figures. Response:
+
+```jsonc
+{
+  "report":   { "id": 1, "name": "Q4 Board Pack", "entityId": 43, "entityName": "Rep Co", … },
+  "entityScope": "all" | [43],
+  "currency": "USD",            // stated, so the basis never has to be inferred
+  "resolvedAt": "2026-12-23T…", // these figures are as of NOW, and are not stored
+  "sections": [{ "id": 1, "label": "Income", "subtotal": true,
+                 "subtotalValue": 150000, "rows": [ … ] }],
+  "orphanRows": [ … ],          // rows whose section was deleted — never dropped
+  "grandTotal": 150000,
+  "hasErrors": false
+}
+```
+
+Each resolved row adds `value`, `resolvedFrom` (`live` | `manual` |
+`unresolved`), `error`, `valueUpdatedBy`, and the account/metric labels.
+
+**Nothing is ever reported as a figure it is not.** A row that cannot
+resolve — a deleted account, an unknown metric, a manual row nobody has
+filled in — comes back with `value: null` and an `error`, never `0.00`, and
+is left out of its subtotal. A section whose rows all failed subtotals to
+`null` rather than zero, and `hasErrors` flags the report so a partial total
+never looks authoritative.
+
+**Period basis per row.** A P&L account or metric (`statement: "pnl"`) is
+the movement between `periodStart` and `periodEnd`; a Balance Sheet one
+(`"bs"`) is the position as at `periodEnd`. Figures are summed on each
+account type's normal-balance side, the same convention the statutory
+statements use, so a custom report and the Balance Sheet agree. Verified on
+a fixture: assets 92,000 = liabilities 0 + equity 92,000.
+
+`GET /api/custom-reports/metrics` returns the catalogue (`revenue`,
+`expenses`, `grossProfit`, `netIncome`, `totalAssets`, `totalLiabilities`,
+`totalEquity`, `cashOnHand`) so no client hardcodes the list.

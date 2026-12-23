@@ -241,6 +241,26 @@ const RULES: Rule[] = [
   R("PUT", /^\/api\/contacts\/\d+$/, "contacts.write"),
   R("DELETE", /^\/api\/contacts\/\d+$/, "contacts.write"),
 
+  // --- Custom Reporting (2026-12-23) ---
+  // Reading a report is "read"; BUILDING one is "coa.write" (Admin +
+  // Manager). The capability is named for the chart of accounts, but it is
+  // the one this codebase already uses for "may change reporting
+  // structure", which is exactly what a report definition is. A Bookkeeper
+  // or Auditor can open and export a report, not redefine it.
+  //
+  // No "entityQuery" marker: a custom report carries its OWN entity scope
+  // in the row, so the route checks that scope with assertEntityAccess
+  // rather than reading an entityId off the query string. A report scoped
+  // to every entity resolves, for a restricted user, over just the
+  // entities they may see — see reportEntityIds() in index.ts.
+  R("GET", /^\/api\/custom-reports\/metrics$/, "read"),
+  R("GET", /^\/api\/custom-reports$/, "read"),
+  R("GET", /^\/api\/custom-reports\/\d+$/, "read"),
+  R("GET", /^\/api\/custom-reports\/\d+\/resolve$/, "read"),
+  R(ANY, /^\/api\/custom-reports(\/\d+)?$/, "coa.write"),
+  R(ANY, /^\/api\/custom-reports\/\d+\/(sections|rows)$/, "coa.write"),
+  R(ANY, /^\/api\/custom-report-(sections|rows)\/\d+$/, "coa.write"),
+
   // --- Statutory reports: restricted users must name one of their entities ---
   R("GET", /^\/api\/reports\/(income-statement|balance-sheet|trial-balance|general-ledger|cash-flow|cash-flow-trend|executive|subledger)$/, "read", "entityQuery"),
   // Management analytics (not in the nav) — not entity-isolated, so only

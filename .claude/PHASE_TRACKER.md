@@ -5479,3 +5479,77 @@ GlassTooltip is a dark frosted panel in both modes by design; the
 `bg-green-600 text-white` badges are correct now that -600 is untouched.
 **Not yet themed:** the printed/PDF export styles and the Excel export
 have no dark treatment and do not need one.
+
+### 2026-12-23 — Workspace switcher + Custom Reporting workspace (v1) — COMPLETED
+
+**Sidebar mode switcher.** A compact two-way segmented control
+(`src/components/workspace-switcher.tsx`) sits directly under the
+"TekRevol FinSys" branding in `SidebarHeader`, built to ThemeToggle's shape
+but one notch tighter (`text-[10.5px]`, `py-[3px]`). Modes:
+`accounting` (the existing statutory experience) and `reporting`
+(Custom Reporting).
+
+- State in `src/lib/workspace.tsx` — its own provider, its own
+  localStorage key (`finsys-workspace`), reads nothing from the theme
+  provider. Verified: `theme: light` while `workspace: reporting`.
+- **The URL wins over the stored preference**, so a Custom Reporting deep
+  link opens in the reporting workspace in a fresh tab whatever was last
+  chosen elsewhere. Verified on a cold load with `accounting` stored.
+- `navGroups` became `accountingNav` + `reportingNav` behind
+  `NAV_BY_MODE`; the existing `adminOnly` filtering pipeline is unchanged.
+- **The mode changes what is OFFERED, never what resolves.** Every
+  statutory route still works while Custom Reporting is selected —
+  verified `/accounting/trial-balance` renders with the reporting sidebar
+  up. Hiding routes behind a UI mode would turn a bookmark into a dead
+  link, and the server's RBAC table is what actually decides access.
+- Switching back keeps you where you are if the page already belongs to
+  the mode being selected, rather than yanking you to its home.
+
+**Custom Reporting v1.** Reports are sections of rows; each row reads a
+figure live from the ledger (a COA account balance or one of eight KPIs)
+or carries a number the user typed.
+
+- `server/custom-report.ts` — pure, DB-free: the metric registry,
+  `resolveRow`, `rollUp`, sign handling and input validation.
+  `server/custom-report.test.ts`, 21 tests. Suite 95 → **116, all green**.
+- Schema: `custom_reports` / `custom_report_sections` /
+  `custom_report_rows`, additive `CREATE TABLE IF NOT EXISTS`.
+- 11 endpoints + `RULES` entries in `server/auth.ts`; hooks in
+  `packages/api-client-react`; pages in `src/pages/custom-reports.tsx`.
+- Docs: `docs/API.md` and `docs/DATA-MODEL.md` both updated.
+
+**The rule this feature is built around: a live row's figure is never
+stored.** `custom_report_rows` has no column to cache one in, no endpoint
+accepts one, and only `GET …/resolve` produces numbers. Verified live:
+posted 50,000 more revenue with no edit to the report, re-resolved, and
+the live rows moved 100,000 → 150,000 and 42,000 → 92,000 while the manual
+row held at 12,345.67 and the row table still showed `manualValue` as the
+only non-null value.
+
+**And a figure is never reported as something it is not.** A manual row
+nobody has filled in, a deleted account, an unknown metric → `value: null`
+with an error, never `0.00`, and left out of the subtotal; a section whose
+rows all failed subtotals to `null`; `hasErrors` flags the report. Manual
+figures are badged amber with the author and date, live ones green with
+their basis, and a banner names the count at the top.
+
+**Verified on a fixture** (entity Rep Co, 2026 period, one 2025 entry to
+catch period leaks): revenue 100,000 as a period movement with the 2025
+7,000 correctly excluded, while the cash account read 42,000 cumulative
+including it — the P&L/BS basis split working. Balance sheet balanced
+(A 92,000 = L 0 + E 92,000). Memo section shown with its 471,000 subtotal
+but excluded from the grand total. Orphan rows survived a deleted heading.
+RBAC: Auditor and Bookkeeper read 200 / write 403; a Manager restricted to
+another entity got an empty list and 403 on resolve; unauthenticated 401.
+Fixture, test users and test report all removed afterwards; dev DB back to
+`entities=0, accounts=0, journal_entries=0, users=1`, `foreign_key_check`
+clean.
+
+**Two defects found and fixed during verification:** the CSV export looped
+only over sections, so the Unassigned rows — including the Manual one —
+were on screen but missing from the file; and the detail/resolve endpoints
+returned the raw row, so the header read "Entity 43" instead of "Rep Co".
+
+**Not built (v1 scope):** drag-to-reorder rows, computed rows that
+reference other rows (`A - B`), period comparison columns, PDF/XLSX export
+(CSV only), and scheduling/sharing a report.

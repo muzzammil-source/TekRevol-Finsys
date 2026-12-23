@@ -248,3 +248,50 @@ tables record neither when a row was created or changed nor by whom.
 **Loose references.** `expenses.accountId` and every `brand` / `costOwner` /
 `paidByEntity` / `department` value are unconstrained text or unenforced ids.
 Referential integrity depends on the UI behaving.
+
+---
+
+## Custom Reporting (2026-12-23)
+
+Three tables holding **report definitions only**. No figure a report shows
+is stored in any of them — see `docs/API.md` and `server/custom-report.ts`.
+
+### `custom_reports`
+
+| Column | Notes |
+|---|---|
+| `id` | PK |
+| `name`, `description` | |
+| `entityId` | → `entities(id)`. **`NULL` = consolidated**, resolved over whatever entities the reader may see. |
+| `periodStart`, `periodEnd` | `YYYY-MM-DD`. The scope every live row is computed against. |
+| `createdByUserId` | → `users(id)` |
+| `createdAt`, `updatedAt` | `updatedAt` is touched by any section/row change, since those change the figures. |
+
+### `custom_report_sections`
+
+| Column | Notes |
+|---|---|
+| `reportId` | → `custom_reports(id)` **ON DELETE CASCADE** |
+| `label`, `sortOrder` | |
+| `subtotal` | `1` = counted in the grand total. `0` = a memo section: shown with its own subtotal but kept **out** of the total, for statistical rows that would otherwise double-count. |
+
+### `custom_report_rows`
+
+| Column | Notes |
+|---|---|
+| `reportId` | → `custom_reports(id)` **ON DELETE CASCADE** |
+| `sectionId` | → `custom_report_sections(id)` **ON DELETE SET NULL** — deleting a heading must not destroy the rows under it; they survive as "Unassigned". |
+| `label`, `sortOrder`, `note` | |
+| `source` | `CHECK ('live','manual')` |
+| `liveKind` | `CHECK ('account','metric')`, live rows only |
+| `accountId` | → `accounts(id)`, when `liveKind='account'` |
+| `metricKey` | a key from `METRICS` in `server/custom-report.ts`, when `liveKind='metric'` |
+| `manualValue` | **The only stored figure in the whole feature**, and it is an INPUT the user typed, not a cached derivation of the books — which is exactly why it is stored and why the UI badges it apart. `NULL` means "not filled in yet", which resolves to `null`, never `0.00`. |
+| `signMode` | `CHECK ('natural','raw','negate')` |
+| `valueUpdatedAt`, `valueUpdatedByUserId` | Stamped only when the **figure** actually moves — renaming a row or moving it to another section must not claim the number was re-entered today. The audit trail the rest of the app still lacks (CLAUDE.md §6). |
+
+**There is deliberately no `lastValue` / `computedAt` column.** Adding one
+would make it possible to persist a derived report figure, which product
+rule 3 forbids.
+
+Indexes: `(reportId, sortOrder)` on both child tables.

@@ -30,6 +30,10 @@ import {
   type AccountTypeFacts,
 } from "./account-scope";
 import {
+  METRICS, isMetricKey, metricDef, resolveRow, rollUp, round2,
+  validateReportInput, validateRowInput, type MetricKey,
+} from "./custom-report";
+import {
   Configuration,
   CountryCode,
   PlaidApi,
@@ -842,6 +846,61 @@ db.exec(`
     createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     postedAt TEXT DEFAULT NULL
   );
+
+  -- ======= CUSTOM REPORTING (2026-12-23) =======
+  -- A user-built report. Holds the DEFINITION only: scope, sections and
+  -- the rows' sources. A live row's figure is recomputed on every read and
+  -- is never stored here -- see server/custom-report.ts for why, and note
+  -- that there is deliberately no lastValue / computedAt column to put
+  -- one in (CLAUDE.md product rule 3).
+  CREATE TABLE IF NOT EXISTS custom_reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    -- NULL = every entity the reader may see, consolidated.
+    entityId INTEGER DEFAULT NULL REFERENCES entities(id),
+    periodStart TEXT NOT NULL,
+    periodEnd TEXT NOT NULL,
+    createdByUserId INTEGER DEFAULT NULL REFERENCES users(id),
+    createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS custom_report_sections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reportId INTEGER NOT NULL REFERENCES custom_reports(id) ON DELETE CASCADE,
+    label TEXT NOT NULL DEFAULT 'Section',
+    sortOrder INTEGER NOT NULL DEFAULT 0,
+    -- 0 = shown with its own subtotal but kept OUT of the grand total, for
+    -- memo//statistical sections that would otherwise double-count.
+    subtotal INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE IF NOT EXISTS custom_report_rows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    reportId INTEGER NOT NULL REFERENCES custom_reports(id) ON DELETE CASCADE,
+    sectionId INTEGER DEFAULT NULL REFERENCES custom_report_sections(id) ON DELETE SET NULL,
+    label TEXT NOT NULL DEFAULT '',
+    sortOrder INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'live' CHECK (source IN ('live','manual')),
+    -- live rows only
+    liveKind TEXT DEFAULT NULL CHECK (liveKind IS NULL OR liveKind IN ('account','metric')),
+    accountId INTEGER DEFAULT NULL REFERENCES accounts(id),
+    metricKey TEXT DEFAULT NULL,
+    -- manual rows only. This is an INPUT the user typed, not a cached
+    -- derivation of the books -- which is exactly why it is stored and why
+    -- the UI badges it differently.
+    manualValue REAL DEFAULT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    signMode TEXT NOT NULL DEFAULT 'natural' CHECK (signMode IN ('natural','raw','negate')),
+    -- Who last typed a manual figure, and when. The audit trail CLAUDE.md
+    -- §6 says the rest of the app still lacks.
+    valueUpdatedAt TEXT DEFAULT NULL,
+    valueUpdatedByUserId INTEGER DEFAULT NULL REFERENCES users(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_custom_report_sections_report ON custom_report_sections(reportId, sortOrder);
+  CREATE INDEX IF NOT EXISTS idx_custom_report_rows_report ON custom_report_rows(reportId, sortOrder);
 
   CREATE INDEX IF NOT EXISTS idx_reconciliations_bank_account_status ON reconciliations(bankAccountId, status);
   CREATE INDEX IF NOT EXISTS idx_reconciliation_matches_reconciliation ON reconciliation_matches(reconciliationId);
@@ -9691,6 +9750,468 @@ app.use((err: any, _req: express.Request, res: express.Response, next: express.N
 });
 
 // In production, serve the built React app from dist/public
+
+// ======= CUSTOM REPORTING (2026-12-23) =======
+// A user-built report: sections of rows, each row reading a figure LIVE
+// from the ledger or carrying a number the user typed. The rules live in
+// server/custom-report.ts (pure, tested); this section is the database and
+// the HTTP shell around them.
+//
+// The invariant: a live row's figure is computed here on every request and
+// written nowhere. `custom_report_rows` has no column to cache one in.
+
+/** Which entities a report covers, narrowed to what the reader may see. */
+function reportEntityIds(req: express.Request, reportEntityId: number | null): number[] | null {
+  const a = req.auth!;
+  if (reportEntityId !== null) {
+    assertEntityAccess(req, reportEntityId, "this report's entity");
+    return [reportEntityId];
+  }
+  // Consolidated. An all-entity user sees everything (null = no filter);
+  // anyone else sees only their own, so a consolidated report never leaks
+  // an entity they could not open directly.
+  return a.allEntities ? null : [...a.entityIds];
+}
+
+function entityClauseFor(entityIds: number[] | null, column = "je.entityId") {
+  if (entityIds === null) return { sql: "", params: [] as any[] };
+  if (entityIds.length === 0) return { sql: " AND 1 = 0", params: [] as any[] };
+  return { sql: ` AND ${column} IN (${entityIds.map(() => "?").join(",")})`, params: entityIds };
+}
+
+/**
+ * Posted lines summed to a signed USD figure, on the normal-balance side of
+ * each account's type — the same convention summarizeByAccount uses, so a
+ * custom report and the statutory statements agree.
+ *
+ * `from` is null for a Balance Sheet figure (cumulative as at `to`) and set
+ * for a P&L figure (movement within the period). Getting this wrong is the
+ * classic custom-report bug: a cumulative revenue figure labelled "Q4".
+ */
+function customReportSum(
+  opts: { types?: string[]; categories?: string[]; accountId?: number; from: string | null; to: string; entityIds: number[] | null },
+): number {
+  const where: string[] = ["je.status = 'Posted'", "je.transactionDate <= ?"];
+  const params: any[] = [opts.to];
+  if (opts.from) {
+    where.push("je.transactionDate >= ?");
+    params.push(opts.from);
+  }
+  if (opts.accountId) {
+    where.push("jl.accountId = ?");
+    params.push(opts.accountId);
+  }
+  if (opts.types?.length) {
+    where.push(`a.type IN (${opts.types.map(() => "?").join(",")})`);
+    params.push(...opts.types);
+  }
+  if (opts.categories?.length) {
+    where.push(`LOWER(a.category) IN (${opts.categories.map(() => "?").join(",")})`);
+    params.push(...opts.categories.map((c) => c.toLowerCase()));
+  }
+  const ent = entityClauseFor(opts.entityIds);
+  const row = db
+    .prepare(
+      `SELECT COALESCE(SUM(
+           CASE WHEN a.type IN ('Revenue','Liability','Equity')
+                THEN (jl.credit - jl.debit) ELSE (jl.debit - jl.credit) END
+           * COALESCE(jl.exchangeRate, 1)
+         ), 0) AS total
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.journalEntryId
+         JOIN accounts a ON a.id = jl.accountId
+        WHERE ${where.join(" AND ")}${ent.sql}`,
+    )
+    .get(...params, ...ent.params) as { total: number };
+  return round2(row.total || 0);
+}
+
+/** The metric registry's figures. Computed fresh; nothing is cached. */
+function customReportMetric(key: MetricKey, periodStart: string, periodEnd: string, entityIds: number[] | null): number | null {
+  const pnl = { from: periodStart, to: periodEnd, entityIds };
+  const bs = { from: null, to: periodEnd, entityIds };
+  switch (key) {
+    case "revenue":
+      return customReportSum({ ...pnl, types: ["Revenue"] });
+    case "expenses":
+      return customReportSum({ ...pnl, types: ["Expense"] });
+    case "grossProfit":
+      return round2(
+        customReportSum({ ...pnl, types: ["Revenue"] })
+          - customReportSum({ ...pnl, types: ["Expense"], categories: ["cost of goods sold"] }),
+      );
+    case "netIncome":
+      return round2(customReportSum({ ...pnl, types: ["Revenue"] }) - customReportSum({ ...pnl, types: ["Expense"] }));
+    case "totalAssets":
+      return customReportSum({ ...bs, types: ["Asset"] });
+    case "totalLiabilities":
+      return customReportSum({ ...bs, types: ["Liability"] });
+    case "totalEquity":
+      // Contributed equity plus everything the books have earned to date —
+      // retained earnings are derived, never a stored row.
+      return round2(
+        customReportSum({ ...bs, types: ["Equity"] })
+          + customReportSum({ ...bs, types: ["Revenue"] })
+          - customReportSum({ ...bs, types: ["Expense"] }),
+      );
+    case "cashOnHand":
+      return customReportSum({ ...bs, types: ["Asset"], categories: ["cash & equivalents"] });
+    default:
+      return null;
+  }
+}
+
+const reportRowSelect = `SELECT id, sectionId, label, sortOrder, source, liveKind, accountId, metricKey,
+         manualValue, note, signMode, valueUpdatedAt, valueUpdatedByUserId
+    FROM custom_report_rows WHERE reportId = ? ORDER BY sortOrder, id`;
+
+function loadReport(id: number) {
+  // The entity's NAME comes along, not just its id: every screen that shows
+  // a report has to say which books it is reporting on, and "Entity 43"
+  // does not tell a reader that.
+  return db
+    .prepare(
+      `SELECT r.*, e.name AS entityName, u.fullName AS createdByName
+         FROM custom_reports r
+         LEFT JOIN entities e ON e.id = r.entityId
+         LEFT JOIN users u ON u.id = r.createdByUserId
+        WHERE r.id = ?`,
+    )
+    .get(id) as any;
+}
+
+function touchReport(id: number) {
+  db.prepare("UPDATE custom_reports SET updatedAt = CURRENT_TIMESTAMP WHERE id = ?").run(id);
+}
+
+/** The metric catalogue, so the row editor never hardcodes the list. */
+app.get("/api/custom-reports/metrics", (_req, res) => {
+  res.json({ metrics: METRICS });
+});
+
+app.get("/api/custom-reports", (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT r.*, e.name AS entityName, u.fullName AS createdByName,
+              (SELECT COUNT(*) FROM custom_report_rows x WHERE x.reportId = r.id) AS rowCount
+         FROM custom_reports r
+         LEFT JOIN entities e ON e.id = r.entityId
+         LEFT JOIN users u ON u.id = r.createdByUserId
+        ORDER BY r.updatedAt DESC, r.id DESC`,
+    )
+    .all() as any[];
+  // A report scoped to an entity the reader cannot see is not listed.
+  res.json(rows.filter((r) => r.entityId === null || canAccessEntity(req, r.entityId)));
+});
+
+app.post("/api/custom-reports", (req, res) => {
+  const problem = validateReportInput(req.body || {});
+  if (problem) return res.status(400).json({ error: problem });
+  const entityId = req.body.entityId === null || req.body.entityId === undefined || req.body.entityId === ""
+    ? null
+    : Number(req.body.entityId);
+  if (entityId !== null) assertEntityAccess(req, entityId, "this entity");
+
+  const info = db
+    .prepare(
+      `INSERT INTO custom_reports (name, description, entityId, periodStart, periodEnd, createdByUserId)
+       VALUES (?,?,?,?,?,?)`,
+    )
+    .run(
+      String(req.body.name).trim(),
+      String(req.body.description || ""),
+      entityId,
+      String(req.body.periodStart),
+      String(req.body.periodEnd),
+      req.auth?.user.id ?? null,
+    );
+  const id = Number(info.lastInsertRowid);
+  // A report with no sections has nowhere to put a row, so start it with
+  // one rather than making the first thing the user does a chore.
+  db.prepare("INSERT INTO custom_report_sections (reportId, label, sortOrder) VALUES (?,?,0)").run(id, "Section 1");
+  res.status(201).json(loadReport(id));
+});
+
+app.get("/api/custom-reports/:id", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  if (report.entityId !== null) assertEntityAccess(req, report.entityId, "this report's entity");
+  res.json({
+    report,
+    sections: db.prepare("SELECT * FROM custom_report_sections WHERE reportId = ? ORDER BY sortOrder, id").all(report.id),
+    rows: db.prepare(reportRowSelect).all(report.id),
+  });
+});
+
+app.put("/api/custom-reports/:id", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  if (report.entityId !== null) assertEntityAccess(req, report.entityId, "this report's entity");
+
+  const next = {
+    name: req.body.name ?? report.name,
+    description: req.body.description ?? report.description,
+    periodStart: req.body.periodStart ?? report.periodStart,
+    periodEnd: req.body.periodEnd ?? report.periodEnd,
+  };
+  const problem = validateReportInput(next);
+  if (problem) return res.status(400).json({ error: problem });
+
+  const entityId = req.body.entityId === undefined
+    ? report.entityId
+    : req.body.entityId === null || req.body.entityId === "" ? null : Number(req.body.entityId);
+  if (entityId !== null) assertEntityAccess(req, entityId, "this entity");
+
+  db.prepare(
+    `UPDATE custom_reports SET name = ?, description = ?, entityId = ?, periodStart = ?, periodEnd = ?,
+            updatedAt = CURRENT_TIMESTAMP WHERE id = ?`,
+  ).run(String(next.name).trim(), String(next.description), entityId, next.periodStart, next.periodEnd, report.id);
+  res.json(loadReport(report.id));
+});
+
+app.delete("/api/custom-reports/:id", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  if (report.entityId !== null) assertEntityAccess(req, report.entityId, "this report's entity");
+  // The sections and rows go with it via ON DELETE CASCADE. Nothing in the
+  // ledger is touched: a custom report only ever READS the books.
+  db.prepare("DELETE FROM custom_reports WHERE id = ?").run(report.id);
+  res.json({ ok: true, deletedId: report.id });
+});
+
+// --- sections ---
+
+app.post("/api/custom-reports/:id/sections", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  if (report.entityId !== null) assertEntityAccess(req, report.entityId, "this report's entity");
+  const label = String(req.body?.label || "Section").trim() || "Section";
+  const next = (db.prepare("SELECT COALESCE(MAX(sortOrder), -1) + 1 AS n FROM custom_report_sections WHERE reportId = ?")
+    .get(report.id) as any).n;
+  const info = db.prepare("INSERT INTO custom_report_sections (reportId, label, sortOrder, subtotal) VALUES (?,?,?,?)")
+    .run(report.id, label, next, req.body?.subtotal === false ? 0 : 1);
+  touchReport(report.id);
+  res.status(201).json(db.prepare("SELECT * FROM custom_report_sections WHERE id = ?").get(info.lastInsertRowid));
+});
+
+app.put("/api/custom-report-sections/:sectionId", (req, res) => {
+  const section = db.prepare("SELECT * FROM custom_report_sections WHERE id = ?").get(Number(req.params.sectionId)) as any;
+  if (!section) return res.status(404).json({ error: "Section not found" });
+  const report = loadReport(section.reportId);
+  if (report?.entityId !== null) assertEntityAccess(req, report?.entityId, "this report's entity");
+  db.prepare("UPDATE custom_report_sections SET label = ?, sortOrder = ?, subtotal = ? WHERE id = ?").run(
+    String(req.body?.label ?? section.label).trim() || section.label,
+    req.body?.sortOrder ?? section.sortOrder,
+    req.body?.subtotal === undefined ? section.subtotal : req.body.subtotal ? 1 : 0,
+    section.id,
+  );
+  touchReport(section.reportId);
+  res.json(db.prepare("SELECT * FROM custom_report_sections WHERE id = ?").get(section.id));
+});
+
+app.delete("/api/custom-report-sections/:sectionId", (req, res) => {
+  const section = db.prepare("SELECT * FROM custom_report_sections WHERE id = ?").get(Number(req.params.sectionId)) as any;
+  if (!section) return res.status(404).json({ error: "Section not found" });
+  const report = loadReport(section.reportId);
+  if (report?.entityId !== null) assertEntityAccess(req, report?.entityId, "this report's entity");
+  // Its rows survive as orphans (ON DELETE SET NULL) and the UI lists them
+  // under "Unassigned" — deleting a heading should not silently destroy the
+  // definitions underneath it.
+  db.prepare("DELETE FROM custom_report_sections WHERE id = ?").run(section.id);
+  touchReport(section.reportId);
+  res.json({ ok: true, deletedId: section.id });
+});
+
+// --- rows ---
+
+app.post("/api/custom-reports/:id/rows", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  if (report.entityId !== null) assertEntityAccess(req, report.entityId, "this report's entity");
+  const problem = validateRowInput(req.body || {});
+  if (problem) return res.status(400).json({ error: problem });
+
+  const source = String(req.body.source);
+  const manual = source === "manual";
+  const hasValue = manual && req.body.manualValue !== null && req.body.manualValue !== undefined && req.body.manualValue !== "";
+  const next = (db.prepare("SELECT COALESCE(MAX(sortOrder), -1) + 1 AS n FROM custom_report_rows WHERE reportId = ?")
+    .get(report.id) as any).n;
+
+  const info = db
+    .prepare(
+      `INSERT INTO custom_report_rows
+         (reportId, sectionId, label, sortOrder, source, liveKind, accountId, metricKey,
+          manualValue, note, signMode, valueUpdatedAt, valueUpdatedByUserId)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      report.id,
+      req.body.sectionId ? Number(req.body.sectionId) : null,
+      String(req.body.label).trim(),
+      next,
+      source,
+      manual ? null : String(req.body.liveKind),
+      !manual && req.body.liveKind === "account" ? Number(req.body.accountId) : null,
+      !manual && req.body.liveKind === "metric" ? String(req.body.metricKey) : null,
+      hasValue ? Number(req.body.manualValue) : null,
+      String(req.body.note || ""),
+      String(req.body.signMode || "natural"),
+      hasValue ? new Date().toISOString() : null,
+      hasValue ? req.auth?.user.id ?? null : null,
+    );
+  touchReport(report.id);
+  res.status(201).json(db.prepare("SELECT * FROM custom_report_rows WHERE id = ?").get(info.lastInsertRowid));
+});
+
+app.put("/api/custom-report-rows/:rowId", (req, res) => {
+  const row = db.prepare("SELECT * FROM custom_report_rows WHERE id = ?").get(Number(req.params.rowId)) as any;
+  if (!row) return res.status(404).json({ error: "Row not found" });
+  const report = loadReport(row.reportId);
+  if (report?.entityId !== null) assertEntityAccess(req, report?.entityId, "this report's entity");
+
+  const merged = {
+    label: req.body.label ?? row.label,
+    source: req.body.source ?? row.source,
+    liveKind: req.body.liveKind ?? row.liveKind,
+    accountId: req.body.accountId ?? row.accountId,
+    metricKey: req.body.metricKey ?? row.metricKey,
+    manualValue: req.body.manualValue === undefined ? row.manualValue : req.body.manualValue,
+    signMode: req.body.signMode ?? row.signMode,
+  };
+  const problem = validateRowInput(merged);
+  if (problem) return res.status(400).json({ error: problem });
+
+  const manual = merged.source === "manual";
+  const nextValue = manual && merged.manualValue !== null && merged.manualValue !== undefined && merged.manualValue !== ""
+    ? Number(merged.manualValue)
+    : null;
+  // Only stamp the audit fields when the FIGURE actually moved. Renaming a
+  // row or moving it to another section must not claim the number was
+  // re-entered today.
+  const valueChanged = nextValue !== (row.manualValue === null ? null : Number(row.manualValue));
+
+  db.prepare(
+    `UPDATE custom_report_rows SET sectionId = ?, label = ?, sortOrder = ?, source = ?, liveKind = ?,
+            accountId = ?, metricKey = ?, manualValue = ?, note = ?, signMode = ?,
+            valueUpdatedAt = ?, valueUpdatedByUserId = ? WHERE id = ?`,
+  ).run(
+    req.body.sectionId === undefined ? row.sectionId : req.body.sectionId ? Number(req.body.sectionId) : null,
+    String(merged.label).trim(),
+    req.body.sortOrder ?? row.sortOrder,
+    merged.source,
+    manual ? null : String(merged.liveKind),
+    !manual && merged.liveKind === "account" ? Number(merged.accountId) : null,
+    !manual && merged.liveKind === "metric" ? String(merged.metricKey) : null,
+    nextValue,
+    req.body.note === undefined ? row.note : String(req.body.note),
+    String(merged.signMode),
+    valueChanged ? (nextValue === null ? null : new Date().toISOString()) : row.valueUpdatedAt,
+    valueChanged ? (nextValue === null ? null : req.auth?.user.id ?? null) : row.valueUpdatedByUserId,
+    row.id,
+  );
+  touchReport(row.reportId);
+  res.json(db.prepare("SELECT * FROM custom_report_rows WHERE id = ?").get(row.id));
+});
+
+app.delete("/api/custom-report-rows/:rowId", (req, res) => {
+  const row = db.prepare("SELECT * FROM custom_report_rows WHERE id = ?").get(Number(req.params.rowId)) as any;
+  if (!row) return res.status(404).json({ error: "Row not found" });
+  const report = loadReport(row.reportId);
+  if (report?.entityId !== null) assertEntityAccess(req, report?.entityId, "this report's entity");
+  db.prepare("DELETE FROM custom_report_rows WHERE id = ?").run(row.id);
+  touchReport(row.reportId);
+  res.json({ ok: true, deletedId: row.id });
+});
+
+/**
+ * The report, with every figure resolved as of RIGHT NOW.
+ *
+ * This is the only endpoint that produces numbers, and it stores none of
+ * them. Call it twice after a posting and the live rows move; the manual
+ * rows do not, which is the whole point of badging them apart.
+ */
+app.get("/api/custom-reports/:id/resolve", (req, res) => {
+  const report = loadReport(Number(req.params.id));
+  if (!report) return res.status(404).json({ error: "Report not found" });
+  const entityIds = reportEntityIds(req, report.entityId);
+
+  const sections = db
+    .prepare("SELECT id, label, sortOrder, subtotal FROM custom_report_sections WHERE reportId = ? ORDER BY sortOrder, id")
+    .all(report.id)
+    .map((s: any) => ({ ...s, subtotal: !!s.subtotal }));
+  const stored = db.prepare(reportRowSelect).all(report.id) as any[];
+
+  // Account metadata for the rows that read one, in a single query rather
+  // than one per row.
+  const accountIds = [...new Set(stored.filter((r) => r.accountId).map((r) => Number(r.accountId)))];
+  const accounts = new Map<number, any>();
+  if (accountIds.length) {
+    for (const a of db
+      .prepare(`SELECT id, code, name, type, category FROM accounts WHERE id IN (${accountIds.map(() => "?").join(",")})`)
+      .all(...accountIds) as any[]) {
+      accounts.set(a.id, a);
+    }
+  }
+
+  const userNames = new Map<number, string>();
+  for (const u of db.prepare("SELECT id, fullName FROM users").all() as any[]) userNames.set(u.id, u.fullName);
+
+  const ctx = {
+    accountBalance: (accountId: number) => {
+      const account = accounts.get(accountId);
+      if (!account) return null;
+      // P&L accounts are a movement in the period; Balance Sheet accounts
+      // are a position as at its end.
+      const isPnl = account.type === "Revenue" || account.type === "Expense";
+      return customReportSum({
+        accountId,
+        from: isPnl ? report.periodStart : null,
+        to: report.periodEnd,
+        entityIds,
+      });
+    },
+    metric: (key: MetricKey) => customReportMetric(key, report.periodStart, report.periodEnd, entityIds),
+  };
+
+  const resolvedRows = stored.map((r) => {
+    const out = resolveRow(
+      {
+        ...r,
+        source: r.source,
+        signMode: r.signMode,
+        valueUpdatedBy: r.valueUpdatedByUserId ? userNames.get(r.valueUpdatedByUserId) ?? null : null,
+      },
+      ctx,
+    );
+    // customReportSum already returns the figure on its normal-balance
+    // side, so "natural" needs no further flip here — only an explicit
+    // raw/negate choice changes what customReportSum gave.
+    const value = out.value === null ? null
+      : out.signMode === "negate" ? round2(-out.value)
+      : round2(out.value);
+    const account = r.accountId ? accounts.get(Number(r.accountId)) : null;
+    return {
+      ...out,
+      value,
+      accountCode: account?.code ?? null,
+      accountName: account?.name ?? null,
+      accountType: account?.type ?? null,
+      metricLabel: isMetricKey(r.metricKey) ? metricDef(r.metricKey)?.label ?? null : null,
+    };
+  });
+
+  const rolled = rollUp(sections, resolvedRows as any);
+  res.json({
+    report,
+    entityScope: entityIds === null ? "all" : entityIds,
+    // Stated so a reader knows the basis without having to infer it.
+    currency: "USD",
+    resolvedAt: new Date().toISOString(),
+    ...rolled,
+  });
+});
+
+
 if (process.env.NODE_ENV === "production") {
   const distPath = path.join(__dirname, "..", "dist", "public");
 
